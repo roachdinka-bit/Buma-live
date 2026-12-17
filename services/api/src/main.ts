@@ -1,11 +1,11 @@
 import 'reflect-metadata';
-import { Controller, Get, Post, Param, Headers, Body, Module, BadRequestException, ConflictException, UnauthorizedException, NotFoundException, ForbiddenException, ServiceUnavailableException, ParseUUIDPipe } from '@nestjs/common';
+import { Controller, Get, Post, Param, Headers, Body, Module, HttpException, BadRequestException, ConflictException, UnauthorizedException, NotFoundException, ForbiddenException, ServiceUnavailableException, ParseUUIDPipe } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { Pool } from 'pg';
 import jwt from 'jsonwebtoken';
 import { randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
-import { AccessToken } from 'livekit-server-sdk';
+import { AccessToken, RoomServiceClient } from 'livekit-server-sdk';
 
 const required = (name: string): string => {
   const value = process.env[name];
@@ -75,6 +75,66 @@ function normalizeItems(raw:unknown):{product_id:string,quantity:number}[] {
 
 @Controller()
 class ApiController {
+
+  @Get('admin/accounts') async adminAccounts(@Headers('authorization') header?:string) {
+    const user=await account(header);
+    if(user.role!=='admin') throw new ForbiddenException();
+    return (await pool.query('SELECT id,email,role,approved,created_at FROM accounts ORDER BY created_at DESC LIMIT 100')).rows;
+  }
+  @Get('admin/live') async adminRooms(@Headers('authorization') header?:string) {
+    const user=await account(header);
+    if(user.role!=='admin') throw new ForbiddenException();
+    return (await pool.query("SELECT id,title,seller_id,status FROM live_rooms ORDER BY id LIMIT 100")).rows;
+  }
+  @Get('seller/live') async myRooms(@Headers('authorization') header?:string) {
+    const user=await seller(header);
+    return (await pool.query("SELECT id,title,status,pinned_product_id FROM live_rooms WHERE seller_id=$1 ORDER BY id LIMIT 100",[user.id])).rows;
+  }
+  @Post('live/:id/end') async endRoom(@Param('id',new ParseUUIDPipe()) id:string,@Headers('authorization') header?:string) {
+    const user=await account(header);
+    const row=(await pool.query("UPDATE live_rooms SET status='ended' WHERE id=$1 AND (seller_id=$2 OR $3='admin') RETURNING id,status",[id,user.id,user.role])).rows[0];
+    if(!row) throw new NotFoundException();
+    // Mark the room ended before contacting LiveKit; retries can repeat the disconnect.
+    const url=process.env.LIVEKIT_URL,key=process.env.LIVEKIT_API_KEY,secret=process.env.LIVEKIT_API_SECRET;
+    if(url&&key&&secret) {
+      try {
+        const service=new RoomServiceClient(url.replace(/^ws:/,'http:').replace(/^wss:/,'https:'),key,secret);
+        const rooms=await service.listRooms([id]);
+        if(rooms.length) await service.deleteRoom(id);
+      } catch {throw new ServiceUnavailableException('Room ended in catalog; streaming disconnect must be retried');}
+    }
+    return row;
+  }
+  @Get('live/:id/chat') async chat(@Param('id',new ParseUUIDPipe()) id:string,@Headers('authorization') header?:string) {
+    await account(header);
+    const result=await pool.query("SELECT m.id,m.body,m.created_at,CASE WHEN m.author_id=r.seller_id THEN 'Худалдагч' ELSE 'Үзэгч '||left(m.author_id::text,8) END AS author FROM live_messages m JOIN live_rooms r ON r.id=m.room_id WHERE r.id=$1 AND r.status='live' AND NOT m.hidden ORDER BY m.id DESC LIMIT 50",[id]);
+    return result.rows.reverse();
+  }
+  @Post('live/:id/chat') async sendChat(@Param('id',new ParseUUIDPipe()) id:string,@Body() body:unknown,@Headers('authorization') header?:string) {
+    const user=await account(header);
+    const raw=(body as {message?:unknown}|null)?.message;
+    if(typeof raw!=='string'||!raw.trim()||raw.trim().length>500) throw new BadRequestException('Invalid message');
+    const client=await pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',['chat:'+user.id]);
+      const recent=(await client.query("SELECT 1 FROM live_messages WHERE author_id=$1 AND created_at>now()-interval '2 seconds' LIMIT 1",[user.id])).rows;
+      if(recent.length) throw new HttpException('Please wait before posting again',429);
+      const row=(await client.query("INSERT INTO live_messages(room_id,author_id,body) SELECT id,$2,$3 FROM live_rooms WHERE id=$1 AND status='live' RETURNING id,body,created_at",[id,user.id,raw.trim()])).rows[0];
+      if(!row) throw new NotFoundException();
+      await client.query('COMMIT');
+      return row;
+    } catch(error){await client.query('ROLLBACK');throw error;} finally {client.release();}
+  }
+  @Post('admin/live/:id/chat/:messageId/hide') async hideChat(@Param('id',new ParseUUIDPipe()) id:string,@Param('messageId') messageId:string,@Headers('authorization') header?:string) {
+    const user=await account(header);
+    if(user.role!=='admin') throw new ForbiddenException();
+    if(!/^[0-9]{1,18}$/.test(messageId)) throw new BadRequestException();
+    const result=await pool.query('UPDATE live_messages SET hidden=true WHERE room_id=$1 AND id=$2 RETURNING id',[id,messageId]);
+    if(!result.rows.length) throw new NotFoundException();
+    return {hidden:true};
+  }
+
 
   @Post('orders') async placeOrder(@Body() body:unknown,@Headers('authorization') header?:string) {
     const user=await account(header);
