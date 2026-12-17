@@ -59,8 +59,98 @@ function nameField(value:unknown) {
   return value.trim();
 }
 
+
+function normalizeItems(raw:unknown):{product_id:string,quantity:number}[] {
+  if(!Array.isArray(raw)||raw.length<1||raw.length>50) throw new BadRequestException('Invalid items');
+  const ids=new Set<string>();
+  return raw.map((item:unknown)=>{
+    const row=item as {product_id?:unknown,quantity?:unknown}|null;
+    if(!row||typeof row.product_id!=='string'||!uuid.test(row.product_id)||typeof row.quantity!=='number'||!Number.isInteger(row.quantity)||row.quantity<1||row.quantity>100) throw new BadRequestException('Invalid item');
+    const product_id=row.product_id.toLowerCase();
+    if(ids.has(product_id)) throw new BadRequestException('Duplicate product');
+    ids.add(product_id);
+    return {product_id,quantity:row.quantity};
+  }).sort((a,b)=>a.product_id<b.product_id?-1:a.product_id>b.product_id?1:0);
+}
+
 @Controller()
 class ApiController {
+
+  @Post('orders') async placeOrder(@Body() body:unknown,@Headers('authorization') header?:string) {
+    const user=await account(header);
+    if(user.role!=='buyer') throw new ForbiddenException('Buyer account required');
+    const request=body as {idempotency_key?:unknown,items?:unknown}|null;
+    const key=request?.idempotency_key;
+    if(typeof key!=='string' || !uuid.test(key)) throw new BadRequestException('Invalid idempotency key');
+    const items=normalizeItems(request?.items);
+    const client=await pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[user.id+':'+key.toLowerCase()]);
+      const previous=(await client.query('SELECT id,total_mnt,status FROM orders WHERE buyer_id=$1 AND idempotency_key=$2',[user.id,key.toLowerCase()])).rows[0];
+      if(previous) {
+        const saved=(await client.query('SELECT product_id,quantity FROM order_items WHERE order_id=$1 ORDER BY product_id',[previous.id])).rows;
+        if(JSON.stringify(saved.map(row=>[row.product_id,row.quantity]))!==JSON.stringify(items.map(row=>[row.product_id,row.quantity]))) throw new ConflictException('Idempotency key already used for different items');
+        await client.query('COMMIT');
+        return previous;
+      }
+      let total=0n;
+      const priced=[];
+      for(const item of items) {
+        const product=(await client.query("SELECT p.id,p.price_mnt,p.stock FROM products p JOIN accounts a ON a.id=p.seller_id WHERE p.id=$1 AND p.active AND a.approved AND a.role='seller' FOR UPDATE OF p",[item.product_id])).rows[0];
+        if(!product || product.stock<item.quantity) throw new ConflictException('Product unavailable or insufficient stock');
+        total+=BigInt(product.price_mnt)*BigInt(item.quantity);
+        priced.push({...item,unit_price_mnt:product.price_mnt});
+      }
+      const order=(await client.query('INSERT INTO orders(buyer_id,idempotency_key,total_mnt) VALUES($1,$2,$3) RETURNING id,total_mnt,status',[user.id,key.toLowerCase(),total.toString()])).rows[0];
+      for(const item of priced) {
+        await client.query('UPDATE products SET stock=stock-$1 WHERE id=$2',[item.quantity,item.product_id]);
+        await client.query('INSERT INTO order_items(order_id,product_id,quantity,unit_price_mnt) VALUES($1,$2,$3,$4)',[order.id,item.product_id,item.quantity,item.unit_price_mnt]);
+      }
+      await client.query('COMMIT');
+      return order;
+    } catch(error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally { client.release(); }
+  }
+  @Get('orders') async orders(@Headers('authorization') header?:string) {
+    const user=await account(header);
+    return (await pool.query('SELECT id,total_mnt,status,created_at FROM orders WHERE buyer_id=$1 ORDER BY created_at DESC LIMIT 100',[user.id])).rows;
+  }
+  @Post('orders/:id/cancel') async cancelOrder(@Param('id',new ParseUUIDPipe()) id:string,@Headers('authorization') header?:string) {
+    const user=await account(header);
+    const client=await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const order=(await client.query('SELECT id,status FROM orders WHERE id=$1 AND buyer_id=$2 FOR UPDATE',[id,user.id])).rows[0];
+      if(!order) throw new NotFoundException();
+      if(order.status==='cancelled') {await client.query('COMMIT');return order;}
+      if(order.status!=='pending_payment') throw new ConflictException('Order cannot be cancelled');
+      const items=(await client.query('SELECT product_id,quantity FROM order_items WHERE order_id=$1 ORDER BY product_id',[id])).rows;
+      for(const item of items) await client.query('UPDATE products SET stock=stock+$1 WHERE id=$2',[item.quantity,item.product_id]);
+      const updated=(await client.query("UPDATE orders SET status='cancelled' WHERE id=$1 RETURNING id,status",[id])).rows[0];
+      await client.query('COMMIT');
+      return updated;
+    } catch(error) {await client.query('ROLLBACK');throw error;} finally {client.release();}
+  }
+  @Post('admin/sellers/:id/approve') async approveSeller(@Param('id',new ParseUUIDPipe()) id:string,@Headers('authorization') header?:string) {
+    const user=await account(header);
+    if(user.role!=='admin') throw new ForbiddenException();
+    const result=await pool.query("UPDATE accounts SET role='seller',approved=true WHERE id=$1 AND role IN ('buyer','seller') RETURNING id,role,approved",[id]);
+    if(!result.rows.length) throw new NotFoundException();
+    return result.rows[0];
+  }
+  @Get('seller/products') async sellerProducts(@Headers('authorization') header?:string) {
+    const user=await seller(header);
+    return (await pool.query('SELECT id,name,price_mnt,stock,active FROM products WHERE seller_id=$1 ORDER BY id LIMIT 100',[user.id])).rows;
+  }
+  @Get('live/:id') async roomDetails(@Param('id',new ParseUUIDPipe()) id:string) {
+    const result=await pool.query("SELECT r.id,r.title,r.status,p.id AS product_id,p.name,p.price_mnt,p.stock FROM live_rooms r JOIN accounts a ON a.id=r.seller_id LEFT JOIN products p ON p.id=r.pinned_product_id AND p.active AND p.stock>0 WHERE r.id=$1 AND r.status='live' AND a.approved AND a.role='seller'",[id]);
+    if(!result.rows.length) throw new NotFoundException();
+    return result.rows[0];
+  }
+
 
   @Post('auth/register') async register(@Body() body:unknown) {
     const {email,password}=credentials(body);
