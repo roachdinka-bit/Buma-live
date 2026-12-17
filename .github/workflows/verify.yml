@@ -31,7 +31,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f database/001_initial.sql
+      - run: |
+          for migration in database/*.sql; do psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f "$migration"; done
       - run: npm install
         working-directory: services/api
       - run: npm run build
