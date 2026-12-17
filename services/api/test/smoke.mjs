@@ -36,5 +36,14 @@ try {
  await api('/orders/'+orders[0].id+'/cancel',{token:other.token,body:{},status:404});
  await Promise.all([api('/orders/'+orders[0].id+'/cancel',{token:buyer.token,body:{},status:201}),api('/orders/'+orders[0].id+'/cancel',{token:buyer.token,body:{},status:201})]);
  assert.equal((await pool.query('SELECT stock FROM products WHERE id=$1',[product.id])).rows[0].stock,2);
+ const chat=await api('/live/'+room.id+'/chat',{token:buyer.token,body:{message:'Hello BUMA'},status:201});
+ assert.equal((await api('/live/'+room.id+'/chat',{token:buyer.token}))[0].body,'Hello BUMA');
+ await api('/live/'+room.id+'/chat',{token:buyer.token,body:{message:'Spam'},status:429});
+ await api('/admin/live/'+room.id+'/chat/'+chat.id+'/hide',{token:buyer.token,body:{},status:403});
+ await api('/admin/live/'+room.id+'/chat/'+chat.id+'/hide',{token:admin.token,body:{},status:201});
+ assert.equal((await api('/live/'+room.id+'/chat',{token:buyer.token})).length,0);
+ await api('/live/'+room.id+'/end',{token:other.token,body:{},status:404});
+ await api('/live/'+room.id+'/end',{token:seller.token,body:{},status:201});
+ await api('/live/'+room.id,{status:404});
  console.log('BUMA API integration checks passed');
 } finally {await pool.end();}
