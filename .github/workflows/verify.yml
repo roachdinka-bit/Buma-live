@@ -1,0 +1,60 @@
+name: Verify BUMA prototype
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  api:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: buma
+          POSTGRES_PASSWORD: test-only-password
+          POSTGRES_DB: buma
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U buma"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://buma:test-only-password@localhost:5432/buma
+      JWT_SECRET: test-only-secret-not-for-production-123456789
+      PORT: 4000
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f database/001_initial.sql
+      - run: npm install
+        working-directory: services/api
+      - run: npm run build
+        working-directory: services/api
+      - name: Run API integration tests
+        working-directory: services/api
+        run: |
+          node dist/main.js > /tmp/buma-api.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; cat /tmp/buma-api.log' EXIT
+          for i in {1..30}; do
+            if curl -fsS http://localhost:4000/health; then break; fi
+            sleep 1
+          done
+          node test/smoke.mjs
+  flutter:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - run: flutter pub get
+        working-directory: apps/mobile
+      - run: flutter analyze --no-fatal-infos
+        working-directory: apps/mobile
