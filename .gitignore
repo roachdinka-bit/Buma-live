@@ -1,0 +1,11 @@
+.env
+.env.*
+!.env.example
+node_modules/
+dist/
+.dart_tool/
+build/
+*.jks
+*.keystore
+key.properties
+coverage/
