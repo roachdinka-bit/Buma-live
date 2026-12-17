@@ -1,8 +1,10 @@
 import 'reflect-metadata';
-import { Controller, Get, Post, Param, Headers, Module, UnauthorizedException, NotFoundException, ForbiddenException, ServiceUnavailableException, ParseUUIDPipe } from '@nestjs/common';
+import { Controller, Get, Post, Param, Headers, Body, Module, BadRequestException, ConflictException, UnauthorizedException, NotFoundException, ForbiddenException, ServiceUnavailableException, ParseUUIDPipe } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { Pool } from 'pg';
 import jwt from 'jsonwebtoken';
+import { randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
+import { promisify } from 'node:util';
 import { AccessToken } from 'livekit-server-sdk';
 
 const required = (name: string): string => {
@@ -26,8 +28,77 @@ async function account(header?: string) {
   if (!result.rows.length) throw new UnauthorizedException();
   return result.rows[0];
 }
+
+const derive=promisify(scrypt);
+async function passwordHash(password:string) {
+  const salt=randomBytes(16).toString('hex');
+  return salt+':'+(await derive(password,salt,64) as Buffer).toString('hex');
+}
+async function validPassword(password:string,stored:string) {
+  const [salt,digest]=stored.split(':');
+  if (!salt || !/^[0-9a-f]{128}$/.test(digest || '')) return false;
+  return timingSafeEqual(await derive(password,salt,64) as Buffer,Buffer.from(digest,'hex'));
+}
+function credentials(body:unknown) {
+  const b=body as Record<string,unknown> | null;
+  if (!b || typeof b.email!=='string' || typeof b.password!=='string') throw new BadRequestException('Email and password required');
+  const email=b.email.trim().toLowerCase();
+  if (email.length>254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || b.password.length<12 || b.password.length>128) throw new BadRequestException('Invalid email or password length');
+  return {email,password:b.password};
+}
+function session(id:string) {
+  return {accessToken:jwt.sign({},secret,{algorithm:'HS256',subject:id,issuer:'buma-api',audience:'buma-mobile',expiresIn:'1h'})};
+}
+async function seller(header?:string) {
+  const user=await account(header);
+  if(user.role!=='seller' || !user.approved) throw new ForbiddenException('Seller approval required');
+  return user;
+}
+function nameField(value:unknown) {
+  if(typeof value!=='string' || !value.trim() || value.trim().length>200) throw new BadRequestException('Invalid name or title');
+  return value.trim();
+}
+
 @Controller()
 class ApiController {
+
+  @Post('auth/register') async register(@Body() body:unknown) {
+    const {email,password}=credentials(body);
+    const hash=await passwordHash(password);
+    const result=await pool.query("INSERT INTO accounts(email,password_hash) VALUES($1,$2) ON CONFLICT(email) DO NOTHING RETURNING id",[email,hash]);
+    if(!result.rows.length) throw new ConflictException('Account already exists');
+    return session(result.rows[0].id);
+  }
+  @Post('auth/login') async login(@Body() body:unknown) {
+    const {email,password}=credentials(body);
+    const result=await pool.query('SELECT id,password_hash FROM accounts WHERE email=$1',[email]);
+    const user=result.rows[0];
+    const valid=await validPassword(password,user?.password_hash || '00000000000000000000000000000000:'+ '0'.repeat(128));
+    if(!user || !valid) throw new UnauthorizedException('Invalid credentials');
+    return session(user.id);
+  }
+  @Get('me') async me(@Headers('authorization') header?:string) {return account(header);}
+  @Post('seller/products') async createProduct(@Body() body:Record<string,unknown>,@Headers('authorization') header?:string) {
+    const user=await seller(header);
+    if(!body) throw new BadRequestException();
+    const name=nameField(body.name),price=body.price_mnt,stock=body.stock;
+    if(typeof price!=='number' || !Number.isInteger(price) || price<1 || price>2147483647 || typeof stock!=='number' || !Number.isInteger(stock) || stock<0 || stock>2147483647) throw new BadRequestException('Invalid price or stock');
+    const result=await pool.query('INSERT INTO products(seller_id,name,price_mnt,stock,active) VALUES($1,$2,$3,$4,true) RETURNING id,name,price_mnt,stock',[user.id,name,price,stock]);
+    return result.rows[0];
+  }
+  @Post('seller/live') async createRoom(@Body() body:Record<string,unknown>,@Headers('authorization') header?:string) {
+    const user=await seller(header);
+    const title=nameField(body?.title);
+    const result=await pool.query("INSERT INTO live_rooms(seller_id,title,status) VALUES($1,$2,'live') RETURNING id,title,status",[user.id,title]);
+    return result.rows[0];
+  }
+  @Post('seller/live/:id/pin/:productId') async pin(@Param('id',new ParseUUIDPipe()) id:string,@Param('productId',new ParseUUIDPipe()) productId:string,@Headers('authorization') header?:string) {
+    const user=await seller(header);
+    const result=await pool.query("UPDATE live_rooms r SET pinned_product_id=$1 WHERE r.id=$2 AND r.seller_id=$3 AND r.status='live' AND EXISTS(SELECT 1 FROM products p WHERE p.id=$1 AND p.seller_id=$3 AND p.active AND p.stock>0) RETURNING r.id,r.pinned_product_id",[productId,id,user.id]);
+    if(!result.rows.length) throw new NotFoundException();
+    return result.rows[0];
+  }
+
   @Get('health') async health() { await pool.query('SELECT 1'); return {status:'ok'}; }
   @Get('products') async products() {
     const result=await pool.query("SELECT p.id,p.name,p.price_mnt,p.stock FROM products p JOIN accounts a ON a.id=p.seller_id WHERE p.active AND p.stock>0 AND a.role='seller' AND a.approved ORDER BY p.id LIMIT 100");
