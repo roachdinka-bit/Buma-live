@@ -59,3 +59,42 @@ jobs:
         working-directory: apps/mobile
       - run: flutter analyze --no-fatal-infos
         working-directory: apps/mobile
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Generate Android wrapper
+        working-directory: apps/mobile
+        run: |
+          cp pubspec.yaml /tmp/buma-pubspec.yaml
+          cp lib/main.dart /tmp/buma-main.dart
+          flutter create --platforms=android --org mn.buma --project-name buma_live .
+          cp /tmp/buma-pubspec.yaml pubspec.yaml
+          cp /tmp/buma-main.dart lib/main.dart
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("android/app/src/main/AndroidManifest.xml")
+          s = p.read_text()
+          perms = ["INTERNET", "CAMERA", "RECORD_AUDIO", "MODIFY_AUDIO_SETTINGS"]
+          for perm in perms:
+              name = "android.permission." + perm
+              if name not in s:
+                  s = s.replace("<application", '<uses-permission android:name="' + name + '" />\n    <application', 1)
+          s = s.replace('android:label="buma_live"', 'android:label="BUMA LIVE"')
+          p.write_text(s)
+          p = Path("android/app/src/debug/AndroidManifest.xml")
+          s = p.read_text()
+          if "usesCleartextTraffic" not in s:
+              s = s.replace("</manifest>", '<application android:usesCleartextTraffic="true" />\n</manifest>')
+          p.write_text(s)
+          PY
+      - run: flutter pub get
+        working-directory: apps/mobile
+      - run: flutter build apk --debug --dart-define=BUMA_API_URL=http://10.0.2.2:4000
+        working-directory: apps/mobile
+      - uses: actions/upload-artifact@v4
+        with:
+          name: buma-live-android-debug
+          path: apps/mobile/build/app/outputs/flutter-apk/app-debug.apk
+          if-no-files-found: error
+          retention-days: 7
