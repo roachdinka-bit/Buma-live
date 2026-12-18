@@ -31,10 +31,17 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: |
-          for migration in database/*.sql; do psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f "$migration"; done
       - run: npm install
         working-directory: services/api
+      - name: Verify repeatable staging database initialization
+        working-directory: services/api
+        env:
+          BUMA_ADMIN_EMAIL: staging-admin@example.test
+          BUMA_ADMIN_PASSWORD: test-only-bootstrap-password
+        run: |
+          node scripts/migrate.mjs
+          node scripts/migrate.mjs
+          test "$(psql "$DATABASE_URL" -Atc "SELECT count(*) FROM accounts WHERE email='staging-admin@example.test' AND role='admin'")" = "1"
       - run: npm run build
         working-directory: services/api
       - name: Run API integration tests
