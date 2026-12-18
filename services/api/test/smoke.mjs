@@ -21,7 +21,23 @@ try {
  const sellerId=(await api('/me',{token:seller.token})).id;
  await api('/admin/sellers/'+sellerId+'/approve',{token:buyer.token,body:{},status:403});
  await api('/admin/sellers/'+sellerId+'/approve',{token:admin.token,body:{},status:201});
- const product=await api('/seller/products',{token:seller.token,body:{name:'Test product',price_mnt:12000,stock:2},status:201});
+ const pdd='https://mobile.yangkeduo.com/goods.html?goods_id=123456';
+ const inputProduct={name:'Test product',price_mnt:12000,stock:2};
+ const product=await api('/seller/products',{token:seller.token,body:{...inputProduct,supplier_link:'拼多多 '+pdd+' 打开查看'},status:201});
+ assert.equal(product.supplier_provider,'pinduoduo');
+ assert.equal(product.supplier_url,pdd);
+ for(const [provider,link] of [['1688','https://detail.1688.com/offer/123456.html'],['taobao','https://item.taobao.com/item.htm?id=123456']]){
+   const item=await api('/seller/products',{token:seller.token,body:{...inputProduct,supplier_link:link},status:201});
+   assert.equal(item.supplier_provider,provider);
+ }
+ const noSource=await api('/seller/products',{token:seller.token,body:inputProduct,status:201});
+ assert.equal(noSource.supplier_provider,null);
+ await api('/seller/products',{token:seller.token,body:{...inputProduct,supplier_link:'https://example.test/item'},status:400});
+ await api('/seller/products',{token:buyer.token,status:403});
+ assert.equal((await api('/seller/products',{token:seller.token})).find(p=>p.id===product.id).supplier_url,pdd);
+ const publicProduct=(await api('/products')).find(p=>p.id===product.id);
+ assert.ok(publicProduct);
+ assert.ok(!('supplier_url' in publicProduct) && !('supplier_provider' in publicProduct));
  const room=await api('/seller/live',{token:seller.token,body:{title:'Test room'},status:201});
  await api('/seller/live/'+room.id+'/pin/'+product.id,{token:seller.token,body:{},status:201});
  assert.equal((await api('/live/'+room.id)).product_id,product.id);

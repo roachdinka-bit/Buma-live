@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:livekit_client/livekit_client.dart' as lk;
@@ -306,15 +307,16 @@ class _AccountScreenState extends State<AccountScreen> {
     finally{if(mounted)setState(()=>busy=false);}
   }
   Future<void> create(bool product) async {
-    final name=TextEditingController(),price=TextEditingController(),stock=TextEditingController();
+    final name=TextEditingController(),price=TextEditingController(),stock=TextEditingController(),source=TextEditingController();
     try {
       final result=await showDialog<Data>(context:context,builder:(ctx)=>AlertDialog(title:Text(product?'Бараа нэмэх':'Шууд худалдаа эхлүүлэх'),content:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
         TextField(controller:name,decoration:const InputDecoration(labelText:'Нэр')),
         if(product)TextField(controller:price,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'Үнэ (₮)')),
         if(product)TextField(controller:stock,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'Үлдэгдэл')),
-      ])),actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Болих')),FilledButton(onPressed:()=>Navigator.pop(ctx,product?{'name':name.text,'price_mnt':int.tryParse(price.text),'stock':int.tryParse(stock.text)}:{'title':name.text}),child:const Text('Хадгалах'))]));
+        if(product)TextField(controller:source,keyboardType:TextInputType.url,maxLength:2048,maxLines:2,decoration:const InputDecoration(labelText:'Нийлүүлэгчийн холбоос (заавал биш)',helperText:'Pinduoduo, 1688 эсвэл Taobao. Зөвхөн танд харагдана.',helperMaxLines:2)),
+      ])),actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Болих')),FilledButton(onPressed:()=>Navigator.pop(ctx,product?{'name':name.text,'price_mnt':int.tryParse(price.text),'stock':int.tryParse(stock.text),if(source.text.trim().isNotEmpty)'supplier_link':source.text.trim()}:{'title':name.text}),child:const Text('Хадгалах'))]));
       if(result!=null&&mounted)await action(product?'seller/products':'seller/live',result);
-    }finally{name.dispose();price.dispose();stock.dispose();}
+    }finally{name.dispose();price.dispose();stock.dispose();source.dispose();}
   }
   Future<void> pin(dynamic room) async {
     final available=products.where((p)=>p['active']==true&&(p['stock'] as int)>0).toList();
@@ -327,7 +329,19 @@ class _AccountScreenState extends State<AccountScreen> {
     if(widget.role=='seller')...[
       FilledButton(onPressed:busy?null:()=>create(true),child:const Text('Бараа нэмэх')),
       FilledButton(onPressed:busy?null:()=>create(false),child:const Text('Шууд худалдаа үүсгэх')),
-      ...products.map((p)=>ListTile(title:Text(p['name'].toString()),subtitle:Text(money(p['price_mnt'])+' · '+p['stock'].toString()))),
+      ...products.map((p) {
+        final link=p['supplier_url'];
+        const providers={'pinduoduo':'Pinduoduo','1688':'1688','taobao':'Taobao'};
+        final provider=providers[p['supplier_provider']];
+        return ListTile(
+          title:Text(p['name'].toString()),
+          subtitle:Text(money(p['price_mnt'])+' · '+p['stock'].toString()+(provider==null?'':' · '+provider)),
+          trailing:link is String?IconButton(tooltip:'Нийлүүлэгчийн холбоосыг хуулах',icon:const Icon(Icons.content_copy),onPressed:() async {
+            await Clipboard.setData(ClipboardData(text:link));
+            if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Холбоосыг хууллаа')));
+          }):null,
+        );
+      }),
     ],
     if(widget.role=='admin')...accounts.map((a)=>ListTile(title:Text(a['email'].toString()),subtitle:Text(a['role'].toString()),trailing:a['role']=='buyer'?TextButton(onPressed:busy?null:()=>action('admin/sellers/'+a['id'].toString()+'/approve',{}),child:const Text('Худалдагч болгох')):null)),
     ...rooms.map((r)=>Card(child:Column(children:[

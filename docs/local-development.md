@@ -23,3 +23,10 @@ From Windows PowerShell in the repository, start Docker Desktop and run:
 For phone testing, use ipconfig to find your computer's private Wi-Fi IPv4 address. On a trusted isolated Wi-Fi network, run the script with -LanIp followed by that address. Use only synthetic accounts and no real payments. Allow port 4000 on the private network only if necessary; do not forward the port on the router. On the new debug build, tap the settings icon, enter http://YOUR_PRIVATE_IP:4000, and connect. The settings verify /health and clear the previous session/cart when switching. The address resets after app restart. Existing debug builds before this change do not have the settings screen.
 
 For LiveKit testing, follow https://docs.livekit.io/transport/self-hosting/local/ or use an isolated LiveKit Cloud test project. Configure LIVEKIT_URL, LIVEKIT_API_KEY and LIVEKIT_API_SECRET in .env, then recreate the API container. The URL must be reachable from both phones and the API. Do not expose LiveKit development credentials to the internet. Test with separate seller and buyer accounts. Production requires HTTPS/WSS and security review.
+
+### Chinese supplier references (seller-only)
+In the seller screen, add a product and optionally paste the Share link or Share text from Pinduoduo, 1688 or Taobao. The seller still enters the BUMA name, MNT resale price and actual stock. The seller list displays the source platform and lets the owning seller copy the reference. The public catalog and livestream do not include it.
+
+This does not import listings or catalog images, check Chinese prices/stock, place purchases, or connect to a marketplace API. Use only shareable product links; do not paste account or session links. The backend does not make outbound requests for these links.
+
+On a new Docker database all three migrations load from the mounted SQL files. For a previously created local database not managed by the cloud migration runner, apply `database/003_supplier_sources.sql` once with `psql -v ON_ERROR_STOP=1` after the earlier migrations, without resetting the database. The Render migration runner applies it automatically on its next successful deploy.
