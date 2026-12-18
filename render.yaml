@@ -1,0 +1,35 @@
+services:
+  - type: web
+    name: buma-live-staging
+    runtime: node
+    plan: free
+    region: singapore
+    buildCommand: cd services/api && npm install --no-audit --no-fund && npm run build
+    startCommand: cd services/api && node scripts/migrate.mjs && npm start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        fromDatabase:
+          name: buma-live-staging-db
+          property: connectionString
+      - key: JWT_SECRET
+        generateValue: true
+      - key: BUMA_ADMIN_EMAIL
+        sync: false
+      - key: BUMA_ADMIN_PASSWORD
+        sync: false
+      - key: LIVEKIT_URL
+        sync: false
+      - key: LIVEKIT_API_KEY
+        sync: false
+      - key: LIVEKIT_API_SECRET
+        sync: false
+databases:
+  - name: buma-live-staging-db
+    plan: free
+    region: singapore
+    ipAllowList: []
