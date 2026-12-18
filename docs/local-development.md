@@ -14,3 +14,12 @@ Implemented source: catalog, buyer authentication, orders and cancellation, role
 Verification: Actions builds and tests the API, analyzes Flutter and attempts an Android debug APK build. Download the artifact named buma-live-android-debug only from a successful run. The APK targets the Android emulator host (10.0.2.2:4000), not a publicly deployed server. For a physical device, rebuild with an accessible HTTPS API endpoint. Do not expose the development API to the public internet.
 
 Remaining release gates: successful current CI and two-device streaming test, production hosting and TLS, QPay sandbox credentials and payment/cancellation reconciliation, verified seller settlement and eBarimt requirements, email verification/recovery and authentication rate limiting, privacy/legal review, order expiration, durable checkout retry state, seller inventory editing, standalone admin web UI, security hardening and release signing. Chat uses 3-second polling, not WebSocket. Do not use this prototype with real customers.
+
+## Physical Android test (debug only)
+From Windows PowerShell in the repository, start Docker Desktop and run:
+```powershell
+.\scripts\start-local.ps1
+```
+For phone testing, use ipconfig to find your computer's private Wi-Fi IPv4 address. On a trusted isolated Wi-Fi network, run the script with -LanIp followed by that address. Use only synthetic accounts and no real payments. Allow port 4000 on the private network only if necessary; do not forward the port on the router. On the new debug build, tap the settings icon, enter http://YOUR_PRIVATE_IP:4000, and connect. The settings verify /health and clear the previous session/cart when switching. The address resets after app restart. Existing debug builds before this change do not have the settings screen.
+
+For LiveKit testing, follow https://docs.livekit.io/transport/self-hosting/local/ or use an isolated LiveKit Cloud test project. Configure LIVEKIT_URL, LIVEKIT_API_KEY and LIVEKIT_API_SECRET in .env, then recreate the API container. The URL must be reachable from both phones and the API. Do not expose LiveKit development credentials to the internet. Test with separate seller and buyer accounts. Production requires HTTPS/WSS and security review.
