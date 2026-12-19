@@ -27,9 +27,15 @@ class FixtureApi extends Api {
 }
 
 const captureFontPath = String.fromEnvironment('BUMA_UI_FONT');
+const iconFontPath = String.fromEnvironment('BUMA_ICON_FONT');
 
 void main() {
   setUpAll(() async {
+    if (iconFontPath.isNotEmpty && File(iconFontPath).existsSync()) {
+      final icons = FontLoader('MaterialIcons');
+      icons.addFont(Future.value(ByteData.sublistView(File(iconFontPath).readAsBytesSync())));
+      await icons.load();
+    }
     if (captureFontPath.isEmpty) return;
     final loader = FontLoader('PreviewSans');
     for (final path in [captureFontPath, captureFontPath.replaceFirst('.ttf', '-Bold.ttf')]) {
@@ -52,17 +58,57 @@ void main() {
     await tester.tap(find.widgetWithText(NavigationDestination, 'Дэлгүүр'));
     await tester.pumpAndSettle();
     expect(find.text('Дулаан ноосон ороолт'), findsOneWidget);
-    expect(find.text('39000 ₮'), findsOneWidget);
+    expect(find.text('39,000 ₮'), findsOneWidget);
     await _capture(tester, capture, 'catalog');
     await tester.tap(find.widgetWithText(FilledButton, 'Сагсанд нэмэх').first);
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(NavigationDestination, 'Сагс'));
     await tester.pumpAndSettle();
-    expect(find.text('39000 ₮ × 1'), findsOneWidget);
+    expect(find.text('39,000 ₮ × 1'), findsOneWidget);
     expect(find.text('Захиалах'), findsOneWidget);
+    await tester.tap(find.byTooltip('Тоо нэмэх'));
+    await tester.pumpAndSettle();
+    expect(find.text('39,000 ₮ × 2'), findsOneWidget);
+    await tester.tap(find.byTooltip('Тоо хасах'));
+    await tester.pumpAndSettle();
+    expect(find.text('39,000 ₮ × 1'), findsOneWidget);
     await tester.tap(find.byTooltip('Барааг сагснаас хасах'));
     await tester.pumpAndSettle();
     expect(find.text('Сагс хоосон байна'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('The Stitch preview works without a server and does not submit orders', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final capture = GlobalKey();
+    final api = FixtureApi(unavailable: true);
+    await tester.pumpWidget(RepaintBoundary(key: capture, child: BumaApp(
+      api: api, fontFamily: captureFontPath.isEmpty ? null : 'PreviewSans',
+    )));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Загварын үзүүлэн'));
+    await tester.pumpAndSettle();
+    expect(find.text('ЗАГВАРЫН ҮЗҮҮЛЭН'), findsOneWidget);
+    expect(find.text('Онцлох бүтээгдэхүүн'), findsOneWidget);
+    await _capture(tester, capture, 'stitch-home');
+    await tester.tap(find.text('Шууд үзэх'));
+    await tester.pumpAndSettle();
+    expect(find.text('ЖИШЭЭ ДАМЖУУЛАЛТ'), findsOneWidget);
+    await _capture(tester, capture, 'stitch-live');
+    await tester.tap(find.text('Сагсанд нэмэх'));
+    await tester.pumpAndSettle();
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(NavigationDestination, 'Сагс'));
+    await tester.pumpAndSettle();
+    expect(find.text('120,000 ₮ × 1'), findsOneWidget);
+    await _capture(tester, capture, 'stitch-cart');
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Захиалах'));
+    await tester.pumpAndSettle();
+    expect(find.text('Энэ бол загварын үзүүлэн. Захиалга илгээгээгүй.'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

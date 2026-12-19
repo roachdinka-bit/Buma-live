@@ -1,15 +1,21 @@
 part of 'main.dart';
 
 abstract final class _BumaColor {
-  static const ink = Color(0xff261821);
-  static const muted = Color(0xff685962);
-  static const paper = Color(0xfffbf8f4);
-  static const surface = Color(0xfffffdfb);
-  static const line = Color(0xffe9dfe4);
-  static const accent = Color(0xff8d2454);
-  static const blush = Color(0xfff7e9ef);
-  static const rose = Color(0xffffb6cc);
+  static const ink = Color(0xff172039);
+  static const muted = Color(0xff586378);
+  static const paper = Color(0xfffafaf8);
+  static const surface = Color(0xffffffff);
+  static const line = Color(0xffe4e6ee);
+  static const accent = Color(0xff1e3a8a);
+  static const blush = Color(0xffedf1fc);
+  static const rose = Color(0xfff5a623);
+  static const price = Color(0xff865405);
+  static const red = Color(0xffc72735);
+  static const video = Color(0xff10182a);
 }
+
+const _cashmereArt = 'assets/stitch_v2/cashmere.jpg';
+const _ceramicsArt = 'assets/stitch_v2/ceramics.jpg';
 
 ThemeData _bumaTheme(String? fontFamily) {
   final scheme = ColorScheme.fromSeed(seedColor: _BumaColor.accent).copyWith(
@@ -42,7 +48,7 @@ ThemeData _bumaTheme(String? fontFamily) {
       style: FilledButton.styleFrom(
         minimumSize: const Size(48, 48),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-        textStyle: const TextStyle(fontWeight: FontWeight.w700),
+        textStyle: TextStyle(fontFamily: fontFamily, fontWeight: FontWeight.w700),
       ),
     ),
     inputDecorationTheme: InputDecorationTheme(
@@ -67,11 +73,12 @@ class _Wordmark extends StatelessWidget {
         width: 34,
         height: 34,
         decoration: BoxDecoration(color: _BumaColor.ink, borderRadius: BorderRadius.circular(11)),
-        child: const Icon(Icons.play_arrow_rounded, color: _BumaColor.rose, size: 24),
+        child: const Icon(Icons.play_arrow_rounded, color: Color(0xfffbd790), size: 24),
       ),
       const SizedBox(width: 10),
-      const Flexible(child: Text('BUMA', overflow: TextOverflow.ellipsis,
-        style: TextStyle(fontSize: 24, fontWeight: FontWeight.w900, letterSpacing: -1.1))),
+      const Flexible(child: Text('BuMa', overflow: TextOverflow.ellipsis,
+        style: TextStyle(fontSize: 24, color: _BumaColor.accent, fontWeight: FontWeight.w900, letterSpacing: -1.1))),
+      const Padding(padding: EdgeInsets.only(left: 3, top: 10), child: Icon(Icons.circle, size: 6, color: _BumaColor.rose)),
     ]),
   );
 }
@@ -80,7 +87,9 @@ class _SectionHeading extends StatelessWidget {
   final String eyebrow, title;
   final String? subtitle;
   final VoidCallback? onRefresh;
-  const _SectionHeading({required this.eyebrow, required this.title, this.subtitle, this.onRefresh});
+  final String refreshLabel;
+  final IconData refreshIcon;
+  const _SectionHeading({required this.eyebrow, required this.title, this.subtitle, this.onRefresh, this.refreshLabel = 'Шинэчлэх', this.refreshIcon = Icons.refresh_rounded});
   @override
   Widget build(BuildContext context) => Row(
     children: [
@@ -96,7 +105,7 @@ class _SectionHeading extends StatelessWidget {
         ]),
       ),
       if (onRefresh != null)
-        IconButton(onPressed: onRefresh, tooltip: 'Шинэчлэх', icon: const Icon(Icons.refresh_rounded)),
+        IconButton(onPressed: onRefresh, tooltip: refreshLabel, icon: Icon(refreshIcon)),
     ],
   );
 }
@@ -105,41 +114,47 @@ class _LiveHero extends StatelessWidget {
   final Data? featured;
   final VoidCallback? onWatch;
   final VoidCallback onBrowse;
-  const _LiveHero({required this.featured, required this.onWatch, required this.onBrowse});
+  final bool demo;
+  const _LiveHero({required this.featured, required this.onWatch, required this.onBrowse, this.demo = false});
+
   @override
   Widget build(BuildContext context) => ClipRRect(
-    borderRadius: BorderRadius.circular(26),
+    borderRadius: BorderRadius.circular(19),
     child: Stack(
       children: [
-        const Positioned.fill(
-          child: DecoratedBox(decoration: BoxDecoration(gradient: LinearGradient(
-            begin: Alignment.topLeft, end: Alignment.bottomRight,
-            colors: [Color(0xff2a1725), Color(0xff51213b), Color(0xff76284d)],
-          ))),
-        ),
-        const Positioned.fill(child: IgnorePointer(child: CustomPaint(painter: _BroadcastLines()))),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(22, 20, 22, 21),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              _Pill(label: featured == null ? 'BUMA LIVE' : 'ОДОО ШУУД', live: featured != null, onDark: true),
-              const SizedBox(height: 14),
-              Text(featured?['title']?.toString() ?? 'Шууд үз.\nШууд сонго.',
-                maxLines: 3, overflow: TextOverflow.ellipsis,
-                style: const TextStyle(color: Colors.white, fontSize: 32, fontWeight: FontWeight.w900, letterSpacing: -.8, height: 1.07)),
-              if (featured == null) ...[
-                const SizedBox(height: 9),
-                const Text('Дамжуулалт дундаас бараагаа сонгоорой.', style: TextStyle(color: Color(0xffffe1ea), height: 1.35)),
+        const Positioned.fill(child: ColoredBox(color: _BumaColor.video)),
+        Positioned.fill(child: Image.asset(_cashmereArt, fit: BoxFit.cover, alignment: const Alignment(0, -.16),
+          excludeFromSemantics: true, errorBuilder: (_, _, _) => const SizedBox.shrink())),
+        const Positioned.fill(child: DecoratedBox(decoration: BoxDecoration(gradient: LinearGradient(
+          begin: Alignment.topCenter, end: Alignment.bottomCenter, stops: [0, .4, 1],
+          colors: [Color(0x77091226), Color(0x16091226), Color(0xf7131f3c)],
+        )))),
+        ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 258),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(18, 17, 18, 16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _Pill(
+                  label: demo ? 'ЗАГВАРЫН ҮЗҮҮЛЭН' : featured == null ? 'BUMA LIVE' : 'ОДОО ШУУД',
+                  live: featured != null && !demo, onDark: true,
+                ),
+                const SizedBox(height: 82),
+                Text(demo || featured == null ? 'Шууд худалдаа' : featured!['title'].toString(),
+                  maxLines: 3, overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(color: Colors.white, fontSize: 29, fontWeight: FontWeight.w900, letterSpacing: -.65, height: 1.08)),
+                const SizedBox(height: 5),
+                Text(demo ? 'Шууд үзээд, бараагаа сонго.' : featured == null ? 'Шууд худалдааны танилцуулга' : 'Танилцуулгын зураг',
+                  style: const TextStyle(color: Color(0xffeef1fa), fontWeight: FontWeight.w600, fontSize: 12)),
+                const SizedBox(height: 11),
+                FilledButton.icon(
+                  onPressed: onWatch ?? onBrowse,
+                  icon: Icon(featured == null ? Icons.storefront_outlined : Icons.play_arrow_rounded, size: 20),
+                  label: Text(featured == null ? 'Дэлгүүр үзэх' : 'Шууд үзэх'),
+                ),
               ],
-              const SizedBox(height: 16),
-              FilledButton.icon(
-                onPressed: onWatch ?? onBrowse,
-                icon: Icon(featured == null ? Icons.storefront_outlined : Icons.play_arrow_rounded, size: 20),
-                label: Text(featured == null ? 'Дэлгүүр үзэх' : 'Шууд үзэх'),
-                style: FilledButton.styleFrom(foregroundColor: _BumaColor.ink, backgroundColor: _BumaColor.rose),
-              ),
-            ],
+            ),
           ),
         ),
       ],
@@ -153,11 +168,11 @@ class _BroadcastLines extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final point = Offset(size.width * .93, size.height * .40);
     final stroke = Paint()..style = PaintingStyle.stroke..strokeWidth = 1
-      ..color = const Color(0x33ffc1d7);
+      ..color = const Color(0x4299b0f1);
     for (final radius in [27.0, 44.0, 64.0, 87.0, 113.0, 142.0]) {
       canvas.drawCircle(point, radius, stroke);
     }
-    canvas.drawCircle(point, 4, Paint()..color = const Color(0x66ffc1d7));
+    canvas.drawCircle(point, 4, Paint()..color = const Color(0x66f5a623));
   }
   @override bool shouldRepaint(_BroadcastLines oldDelegate) => false;
 }
@@ -169,15 +184,15 @@ class _Pill extends StatelessWidget {
   @override
   Widget build(BuildContext context) => DecoratedBox(
     decoration: BoxDecoration(
-      color: onDark ? const Color(0x335f3a54) : _BumaColor.blush,
-      border: onDark ? Border.all(color: const Color(0x55ffc1d7)) : null,
+      color: onDark ? const Color(0xc8172039) : _BumaColor.blush,
+      border: onDark ? Border.all(color: const Color(0x55ffffff)) : null,
       borderRadius: BorderRadius.circular(100),
     ),
     child: Padding(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
       child: Row(mainAxisSize: MainAxisSize.min, children: [
         if (live) ...[
-          Icon(Icons.circle, color: onDark ? _BumaColor.rose : _BumaColor.accent, size: 7),
+          Icon(Icons.circle, color: const Color(0xffff5c68), size: 7),
           const SizedBox(width: 6),
         ],
         Flexible(child: Text(label, style: TextStyle(fontSize: 10, letterSpacing: 1, fontWeight: FontWeight.w800, color: onDark ? Colors.white : _BumaColor.accent))),
@@ -219,46 +234,61 @@ class _LiveCard extends StatelessWidget {
       contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
       leading: const _IconTile(icon: Icons.live_tv_outlined),
       title: Text(item['title'].toString(), maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w800)),
-      subtitle: const Text('●  Одоо шууд', style: TextStyle(color: _BumaColor.accent, fontWeight: FontWeight.w600)),
+      subtitle: const Text('●  Одоо шууд', style: TextStyle(color: _BumaColor.red, fontWeight: FontWeight.w600)),
       trailing: const Icon(Icons.arrow_forward_rounded, color: _BumaColor.accent),
       onTap: onTap,
     ),
   );
 }
 
+class _ProductArt extends StatelessWidget {
+  final String? path;
+  const _ProductArt({this.path});
+  @override
+  Widget build(BuildContext context) => ClipRRect(
+    borderRadius: BorderRadius.circular(12),
+    child: path == null
+      ? const DecoratedBox(
+          decoration: BoxDecoration(gradient: LinearGradient(colors: [Color(0xffeaeef9), Color(0xfff2efe9)])),
+          child: Center(child: Icon(Icons.shopping_bag_outlined, color: _BumaColor.accent)),
+        )
+      : Image.asset(path!, fit: BoxFit.cover, excludeFromSemantics: true,
+          errorBuilder: (_, _, _) => const _ProductArt()),
+  );
+}
+
 class _ProductCard extends StatelessWidget {
   final Data item;
   final VoidCallback onAdd;
-  const _ProductCard({required this.item, required this.onAdd});
+  final bool compact, demo;
+  const _ProductCard({required this.item, required this.onAdd, this.compact = false, this.demo = false});
   @override
   Widget build(BuildContext context) {
     final stock = item['stock'] as int? ?? 0;
-    return _Surface(child: Padding(
-      padding: const EdgeInsets.all(12),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Container(
-          height: 68,
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(12),
-            gradient: const LinearGradient(colors: [Color(0xfff7e9ef), Color(0xfff8ecdf)]),
-          ),
-          child: const Icon(Icons.shopping_bag_outlined, color: _BumaColor.accent, size: 27),
-        ),
-        const SizedBox(height: 11),
-        Text(item['name'].toString(), maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w800)),
-        const SizedBox(height: 4),
-        Text(money(item['price_mnt']), style: const TextStyle(color: _BumaColor.ink, fontSize: 16, fontWeight: FontWeight.w900)),
-        const SizedBox(height: 2),
-        Text(stock > 0 ? 'Үлдэгдэл: $stock' : 'Дууссан', style: const TextStyle(color: _BumaColor.muted, fontSize: 12)),
-        const SizedBox(height: 7),
-        SizedBox(width: double.infinity, child: FilledButton.tonal(
-          onPressed: stock > 0 ? onAdd : null,
-          style: FilledButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 6), foregroundColor: _BumaColor.accent, backgroundColor: _BumaColor.blush),
-          child: Text(stock > 0 ? 'Сагсанд нэмэх' : 'Дууссан', textAlign: TextAlign.center),
-        )),
-      ]),
-    ));
+    return _Surface(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
+        child: AspectRatio(aspectRatio: 1.18, child: _ProductArt(path: demo ? item['art'] as String? : null)),
+      ),
+      Padding(padding: const EdgeInsets.fromLTRB(11, 9, 11, 10),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(item['name'].toString(), maxLines: 2, overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontWeight: FontWeight.w800)),
+          const SizedBox(height: 3),
+          Text(money(item['price_mnt']), style: const TextStyle(color: _BumaColor.price, fontSize: 16, fontWeight: FontWeight.w900)),
+          if (!compact) ...[
+            const SizedBox(height: 2),
+            Text(stock > 0 ? 'Үлдэгдэл: $stock' : 'Дууссан', style: const TextStyle(color: _BumaColor.muted, fontSize: 12)),
+            const SizedBox(height: 7),
+            SizedBox(width: double.infinity, child: FilledButton.tonal(
+              onPressed: stock > 0 ? onAdd : null,
+              style: FilledButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 5), foregroundColor: _BumaColor.accent, backgroundColor: _BumaColor.blush),
+              child: Text(stock > 0 ? 'Сагсанд нэмэх' : 'Дууссан', textAlign: TextAlign.center),
+            )),
+          ],
+        ]),
+      ),
+    ]));
   }
 }
 
@@ -284,5 +314,81 @@ class _StatusPanel extends StatelessWidget {
         ],
       ]),
     ),
+  );
+}
+
+class _StitchDemoApi extends Api {
+  static const products = <Data>[
+    {'id': 'sample-knit', 'name': 'Ноолууран цамц', 'price_mnt': 120000, 'stock': 5, 'art': _cashmereArt},
+    {'id': 'sample-cup', 'name': 'Шаазан аяга', 'price_mnt': 45000, 'stock': 8, 'art': _ceramicsArt},
+  ];
+
+  @override
+  Future<dynamic> request(String path, {Data? body}) async => switch (path) {
+    'live' => const [{'id': 'sample-live', 'title': 'Монгол урлалын булан'}],
+    'products' => products,
+    _ => throw StateError('Demo does not access the server.'),
+  };
+}
+
+class _LiveChatBubble extends StatelessWidget {
+  final String text;
+  const _LiveChatBubble({required this.text});
+  @override
+  Widget build(BuildContext context) => DecoratedBox(
+    decoration: BoxDecoration(color: const Color(0xe6161d32), borderRadius: BorderRadius.circular(10)),
+    child: Padding(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      child: Text(text, maxLines: 2, overflow: TextOverflow.ellipsis,
+        style: const TextStyle(color: Colors.white, fontSize: 13, height: 1.22))),
+  );
+}
+
+class _StitchLiveDemo extends StatelessWidget {
+  final VoidCallback onAdd;
+  const _StitchLiveDemo({required this.onAdd});
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    backgroundColor: _BumaColor.video,
+    appBar: AppBar(
+      backgroundColor: _BumaColor.video,
+      foregroundColor: Colors.white,
+      title: const Text('Шууд худалдааны үзүүлэн'),
+    ),
+    body: SafeArea(child: ListView(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 18),
+      children: [
+        ClipRRect(borderRadius: BorderRadius.circular(19), child: Stack(children: [
+          const AspectRatio(aspectRatio: .9, child: _ProductArt(path: _cashmereArt)),
+          const Positioned.fill(child: DecoratedBox(decoration: BoxDecoration(gradient: LinearGradient(
+            begin: Alignment.topCenter, end: Alignment.bottomCenter,
+            colors: [Color(0x250a111e), Color(0x000a111e), Color(0xd910182a)],
+          )))),
+          const Positioned(left: 12, top: 12, child: _Pill(label: 'ЖИШЭЭ ДАМЖУУЛАЛТ', onDark: true)),
+          const Positioned(left: 12, right: 22, bottom: 12, child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _LiveChatBubble(text: 'Болормаа: Энэ цамц ямар хэмжээтэй вэ?'),
+              SizedBox(height: 5),
+              _LiveChatBubble(text: 'Тэмүүлэн: Цагаан өнгө нь гоё харагдаж байна.'),
+            ],
+          )),
+        ])),
+        const SizedBox(height: 12),
+        _Surface(child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Row(children: [
+            const SizedBox(width: 64, height: 81, child: _ProductArt(path: _cashmereArt)),
+            const SizedBox(width: 12),
+            Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Text('Ноолууран цамц', style: TextStyle(fontWeight: FontWeight.w900)),
+              Text(money(120000), style: const TextStyle(color: _BumaColor.price, fontWeight: FontWeight.w800)),
+              const SizedBox(height: 6),
+              FilledButton(onPressed: onAdd, child: const Text('Сагсанд нэмэх')),
+            ])),
+          ]),
+        )),
+      ],
+    )),
   );
 }

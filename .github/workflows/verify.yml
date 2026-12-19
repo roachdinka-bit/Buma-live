@@ -69,7 +69,7 @@ jobs:
       - name: Test the Buma storefront and capture fixture screenshots
         run: |
           FONT=$(fc-match -f '%{file}' 'DejaVu Sans')
-          flutter test --dart-define=BUMA_UI_CAPTURE=true --dart-define="BUMA_UI_FONT=$FONT" test/premium_storefront_test.dart
+          flutter test --dart-define=BUMA_UI_CAPTURE=true --dart-define="BUMA_UI_FONT=$FONT" --dart-define="BUMA_ICON_FONT=$(dirname "$(realpath "$(command -v flutter)")")/cache/artifacts/material_fonts/MaterialIcons-Regular.otf" test/premium_storefront_test.dart
         working-directory: apps/mobile
       - uses: actions/upload-artifact@v4
         with:
@@ -84,7 +84,7 @@ jobs:
       - name: Generate side-by-side Android preview
         working-directory: apps/mobile
         run: |
-          flutter create --no-pub --platforms=android --org mn.buma.preview --project-name buma_live .
+          flutter create --no-pub --platforms=android --org mn.buma.previewv2 --project-name buma_live .
           git diff --exit-code -- pubspec.yaml lib
           python3 - <<'PY'
           from pathlib import Path
@@ -95,7 +95,7 @@ jobs:
               name = "android.permission." + perm
               if name not in manifest:
                   manifest = manifest.replace("<application", '<uses-permission android:name="' + name + '" />\n    <application', 1)
-          p.write_text(manifest.replace('android:label="buma_live"', 'android:label="BUMA Preview"')
+          p.write_text(manifest.replace('android:label="buma_live"', 'android:label="BUMA Premium V2"')
                                .replace('@mipmap/ic_launcher', '@drawable/buma_preview_icon'))
           resources = Path("android/app/src/main/res/drawable")
           resources.mkdir(parents=True, exist_ok=True)
@@ -119,15 +119,15 @@ jobs:
           "$tools_dir/apksigner" verify --verbose --print-certs "$apk"
           "$tools_dir/aapt" dump badging "$apk" > /tmp/buma-preview-badging.txt
           cat /tmp/buma-preview-badging.txt
-          grep -F "package: name='mn.buma.preview.buma_live'" /tmp/buma-preview-badging.txt
-          grep -F "application-label:'BUMA Preview'" /tmp/buma-preview-badging.txt
+          grep -F "package: name='mn.buma.previewv2.buma_live'" /tmp/buma-preview-badging.txt
+          grep -F "application-label:'BUMA Premium V2'" /tmp/buma-preview-badging.txt
           unzip -Z1 "$apk" > /tmp/buma-preview-files.txt
           grep -Fx 'lib/arm64-v8a/libapp.so' /tmp/buma-preview-files.txt
           grep -Fx 'lib/armeabi-v7a/libapp.so' /tmp/buma-preview-files.txt
-          mv "$apk" build/app/outputs/flutter-apk/BUMA-Preview.apk
+          mv "$apk" build/app/outputs/flutter-apk/BUMA-Premium-V2.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: buma-android-preview
-          path: apps/mobile/build/app/outputs/flutter-apk/BUMA-Preview.apk
+          name: buma-stitch-v2-android
+          path: apps/mobile/build/app/outputs/flutter-apk/BUMA-Premium-V2.apk
           if-no-files-found: error
           retention-days: 7
