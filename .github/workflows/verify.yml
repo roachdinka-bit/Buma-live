@@ -81,38 +81,53 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - name: Generate Android wrapper
+      - name: Generate side-by-side Android preview
         working-directory: apps/mobile
         run: |
-          cp pubspec.yaml /tmp/buma-pubspec.yaml
-          cp lib/main.dart /tmp/buma-main.dart
-          flutter create --platforms=android --org mn.buma --project-name buma_live .
-          cp /tmp/buma-pubspec.yaml pubspec.yaml
-          cp /tmp/buma-main.dart lib/main.dart
+          flutter create --no-pub --platforms=android --org mn.buma.preview --project-name buma_live .
+          git diff --exit-code -- pubspec.yaml lib
           python3 - <<'PY'
           from pathlib import Path
           p = Path("android/app/src/main/AndroidManifest.xml")
-          s = p.read_text()
-          perms = ["INTERNET", "CAMERA", "RECORD_AUDIO", "MODIFY_AUDIO_SETTINGS"]
-          for perm in perms:
+          manifest = p.read_text()
+          assert 'android:label="buma_live"' in manifest and 'android:icon="@mipmap/ic_launcher"' in manifest
+          for perm in ["INTERNET", "CAMERA", "RECORD_AUDIO", "MODIFY_AUDIO_SETTINGS"]:
               name = "android.permission." + perm
-              if name not in s:
-                  s = s.replace("<application", '<uses-permission android:name="' + name + '" />\n    <application', 1)
-          s = s.replace('android:label="buma_live"', 'android:label="BUMA LIVE"')
-          p.write_text(s)
-          p = Path("android/app/src/debug/AndroidManifest.xml")
-          s = p.read_text()
-          if "usesCleartextTraffic" not in s:
-              s = s.replace("</manifest>", '<application android:usesCleartextTraffic="true" />\n</manifest>')
-          p.write_text(s)
+              if name not in manifest:
+                  manifest = manifest.replace("<application", '<uses-permission android:name="' + name + '" />\n    <application', 1)
+          p.write_text(manifest.replace('android:label="buma_live"', 'android:label="BUMA Preview"')
+                               .replace('@mipmap/ic_launcher', '@drawable/buma_preview_icon'))
+          resources = Path("android/app/src/main/res/drawable")
+          resources.mkdir(parents=True, exist_ok=True)
+          (resources / "buma_preview_icon.xml").write_text("""<vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="48dp" android:height="48dp" android:viewportWidth="48" android:viewportHeight="48">
+              <path android:fillColor="#261821" android:pathData="M12,0H36Q48,0 48,12V36Q48,48 36,48H12Q0,48 0,36V12Q0,0 12,0Z"/>
+              <path android:fillColor="#FFB6CC" android:pathData="M18,13L34,24L18,35Z"/>
+          </vector>""")
           PY
       - run: flutter pub get
         working-directory: apps/mobile
-      - run: flutter build apk --debug --dart-define=BUMA_API_URL=http://10.0.2.2:4000
+      - name: Build a smaller ARM preview APK
+        run: flutter build apk --release --target-platform android-arm,android-arm64 --dart-define=BUMA_API_URL=https://buma-live-staging.onrender.com
         working-directory: apps/mobile
+      - name: Verify preview application ID, ARM libraries, and APK signature
+        working-directory: apps/mobile
+        run: |
+          set -euo pipefail
+          apk=build/app/outputs/flutter-apk/app-release.apk
+          tools_dir=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          "$tools_dir/apksigner" verify --verbose --print-certs "$apk"
+          "$tools_dir/aapt" dump badging "$apk" > /tmp/buma-preview-badging.txt
+          cat /tmp/buma-preview-badging.txt
+          grep -F "package: name='mn.buma.preview.buma_live'" /tmp/buma-preview-badging.txt
+          grep -F "application-label:'BUMA Preview'" /tmp/buma-preview-badging.txt
+          unzip -Z1 "$apk" > /tmp/buma-preview-files.txt
+          grep -Fx 'lib/arm64-v8a/libapp.so' /tmp/buma-preview-files.txt
+          grep -Fx 'lib/armeabi-v7a/libapp.so' /tmp/buma-preview-files.txt
+          mv "$apk" build/app/outputs/flutter-apk/BUMA-Preview.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: buma-live-android-debug
-          path: apps/mobile/build/app/outputs/flutter-apk/app-debug.apk
+          name: buma-android-preview
+          path: apps/mobile/build/app/outputs/flutter-apk/BUMA-Preview.apk
           if-no-files-found: error
           retention-days: 7
