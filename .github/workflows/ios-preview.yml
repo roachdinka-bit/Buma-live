@@ -1,0 +1,58 @@
+name: Verify BUMA Premium iOS simulator
+on:
+  push:
+    branches: [codex/ios-premium]
+    paths:
+      - 'apps/mobile/**'
+      - '.github/workflows/ios-preview.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ios-simulator:
+    runs-on: macos-26
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: apps/mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - name: Prepare the iOS runner
+        run: |
+          if [ ! -f ios/Runner/Info.plist ]; then
+            had_sample_path=0
+            if [ -e test/widget_test.dart ]; then had_sample_path=1; fi
+            flutter create --no-pub --platforms=ios --org mn.buma.previewv2 --project-name buma_live .
+            # Flutter can add its own sample test when introducing a platform.
+            if [ "$had_sample_path" -eq 0 ]; then rm -f test/widget_test.dart; fi
+          fi
+          git diff --exit-code -- pubspec.yaml lib test
+          python3 - <<'PY'
+          import plistlib
+          from pathlib import Path
+          p = Path("ios/Runner/Info.plist")
+          with p.open("rb") as f:
+              info = plistlib.load(f)
+          info["CFBundleDisplayName"] = "BUMA Premium V2"
+          info["NSCameraUsageDescription"] = "Шууд худалдааны үеэр дүрсээ дамжуулахад камер ашиглана."
+          info["NSMicrophoneUsageDescription"] = "Шууд худалдааны үеэр дуугаа дамжуулахад микрофон ашиглана."
+          with p.open("wb") as f:
+              plistlib.dump(info, f, sort_keys=False)
+          PY
+      - run: flutter pub get
+      - run: flutter analyze --no-fatal-infos
+      - run: flutter test
+      - run: flutter build ios --debug --simulator --no-codesign --dart-define=BUMA_API_URL=https://buma-live-staging.onrender.com
+      - name: Package the simulator app
+        run: ditto -c -k --sequesterRsrc --keepParent build/ios/iphonesimulator/Runner.app "$RUNNER_TEMP/buma-ios-simulator.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: buma-premium-v2-ios-simulator
+          path: ${{ runner.temp }}/buma-ios-simulator.zip
+          if-no-files-found: error
+          retention-days: 7
