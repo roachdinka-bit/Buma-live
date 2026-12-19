@@ -1,0 +1,53 @@
+name: Verify BUMA iOS simulator
+on:
+  push:
+    branches: [codex/ios-preview]
+    paths:
+      - 'apps/mobile/**'
+      - '.github/workflows/ios-preview.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ios-simulator:
+    runs-on: macos-26
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: apps/mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - name: Prepare the iOS runner
+        run: |
+          if [ ! -f ios/Runner/Info.plist ]; then
+            flutter create --no-pub --platforms=ios --org mn.buma --project-name buma_live .
+          fi
+          git diff --exit-code -- pubspec.yaml lib
+          python3 - <<'PY'
+          import plistlib
+          from pathlib import Path
+          p = Path("ios/Runner/Info.plist")
+          with p.open("rb") as f:
+              info = plistlib.load(f)
+          info["CFBundleDisplayName"] = "BUMA LIVE"
+          info["NSCameraUsageDescription"] = "Шууд худалдааны үеэр дүрсээ дамжуулахад камер ашиглана."
+          info["NSMicrophoneUsageDescription"] = "Шууд худалдааны үеэр дуугаа дамжуулахад микрофон ашиглана."
+          with p.open("wb") as f:
+              plistlib.dump(info, f, sort_keys=False)
+          PY
+      - run: flutter pub get
+      - run: flutter analyze --no-fatal-infos
+      - run: flutter build ios --debug --simulator --no-codesign --dart-define=BUMA_API_URL=https://buma-live-staging.onrender.com
+      - name: Package the simulator app
+        run: ditto -c -k --sequesterRsrc --keepParent build/ios/iphonesimulator/Runner.app "$RUNNER_TEMP/buma-ios-simulator.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: buma-ios-simulator
+          path: ${{ runner.temp }}/buma-ios-simulator.zip
+          if-no-files-found: error
+          retention-days: 7
