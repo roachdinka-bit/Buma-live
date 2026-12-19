@@ -66,6 +66,17 @@ jobs:
         working-directory: apps/mobile
       - run: flutter analyze --no-fatal-infos
         working-directory: apps/mobile
+      - name: Test the Buma storefront and capture fixture screenshots
+        run: |
+          FONT=$(fc-match -f '%{file}' 'DejaVu Sans')
+          flutter test --dart-define=BUMA_UI_CAPTURE=true --dart-define="BUMA_UI_FONT=$FONT" test/premium_storefront_test.dart
+        working-directory: apps/mobile
+      - uses: actions/upload-artifact@v4
+        with:
+          name: buma-design-preview
+          path: apps/mobile/build/buma-design-preview/*.png
+          if-no-files-found: error
+          retention-days: 7
       - uses: actions/setup-java@v4
         with:
           distribution: temurin

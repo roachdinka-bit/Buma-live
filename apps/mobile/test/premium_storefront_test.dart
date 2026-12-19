@@ -1,0 +1,94 @@
+import 'dart:io';
+import 'dart:ui' as ui;
+
+import 'package:buma_live/main.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+class FixtureApi extends Api {
+  final bool unavailable;
+  FixtureApi({this.unavailable = false});
+  @override
+  Future<dynamic> request(String path, {Data? body}) async {
+    if (unavailable) throw StateError('Offline');
+    return switch (path) {
+      'live' => [
+        {'id': 'room', 'title': 'Өлгийн шинэ цуглуулга'},
+      ],
+      'products' => [
+        {'id': 'p1', 'name': 'Дулаан ноосон ороолт', 'price_mnt': 39000, 'stock': 4},
+        {'id': 'p2', 'name': 'Арьсан жижиг цүнх', 'price_mnt': 89000, 'stock': 3},
+      ],
+      _ => throw StateError('Unexpected route: $path'),
+    };
+  }
+}
+
+const captureFontPath = String.fromEnvironment('BUMA_UI_FONT');
+
+void main() {
+  setUpAll(() async {
+    if (captureFontPath.isEmpty) return;
+    final loader = FontLoader('PreviewSans');
+    for (final path in [captureFontPath, captureFontPath.replaceFirst('.ttf', '-Bold.ttf')]) {
+      if (File(path).existsSync()) {
+        loader.addFont(Future.value(ByteData.sublistView(File(path).readAsBytesSync())));
+      }
+    }
+    await loader.load();
+  });
+
+  testWidgets('Live storefront, catalog, and cart work on a compact phone', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final capture = GlobalKey();
+    await tester.pumpWidget(RepaintBoundary(key: capture, child: BumaApp(api: FixtureApi(), fontFamily: captureFontPath.isEmpty ? null : 'PreviewSans')));
+    await tester.pumpAndSettle();
+    expect(find.text('Өлгийн шинэ цуглуулга'), findsWidgets);
+    expect(find.text('Шууд үзэх'), findsOneWidget);
+    await _capture(tester, capture, 'live');
+    await tester.tap(find.widgetWithText(NavigationDestination, 'Дэлгүүр'));
+    await tester.pumpAndSettle();
+    expect(find.text('Дулаан ноосон ороолт'), findsOneWidget);
+    expect(find.text('39000 ₮'), findsOneWidget);
+    await _capture(tester, capture, 'catalog');
+    await tester.tap(find.widgetWithText(FilledButton, 'Сагсанд нэмэх').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(NavigationDestination, 'Сагс'));
+    await tester.pumpAndSettle();
+    expect(find.text('39000 ₮ × 1'), findsOneWidget);
+    expect(find.text('Захиалах'), findsOneWidget);
+    await tester.tap(find.byTooltip('Барааг сагснаас хасах'));
+    await tester.pumpAndSettle();
+    expect(find.text('Сагс хоосон байна'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Offline state keeps browse and retry controls', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(320, 650));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(BumaApp(api: FixtureApi(unavailable: true)));
+    await tester.pumpAndSettle();
+    expect(find.text('Холболт түр тасарлаа'), findsOneWidget);
+    expect(find.text('Дахин оролдох'), findsOneWidget);
+    expect(find.text('Дэлгүүр үзэх'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+}
+
+Future<void> _capture(WidgetTester tester, GlobalKey key, String name) async {
+  if (!const bool.fromEnvironment('BUMA_UI_CAPTURE')) return;
+  await tester.runAsync(() async {
+    final boundary = key.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+    final image = await boundary.toImage(pixelRatio: 2);
+    try {
+      final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
+      final folder = Directory('build/buma-design-preview')..createSync(recursive: true);
+      File('${folder.path}/$name.png').writeAsBytesSync(bytes!.buffer.asUint8List());
+    } finally {
+      image.dispose();
+    }
+  });
+}
