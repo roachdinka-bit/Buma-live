@@ -1,0 +1,51 @@
+name: Verify BUMA Premium browser preview
+on:
+  push:
+    branches: [codex/premium-browser-preview]
+    paths: ['apps/mobile/**', '.github/workflows/browser-preview.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  browser-preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: apps/mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - name: Prepare the web shell and the fixture-only entry point
+        run: |
+          if [ ! -e web/index.html ]; then
+            had_sample_path=0
+            if [ -e test/widget_test.dart ]; then had_sample_path=1; fi
+            flutter create --no-pub --platforms=web --project-name buma_live .
+            if [ "$had_sample_path" -eq 0 ]; then rm -f test/widget_test.dart; fi
+          fi
+          git diff --exit-code -- pubspec.yaml lib test
+          cat > lib/browser_preview.dart <<'DART'
+          import 'package:flutter/material.dart';
+          import 'main.dart' show BumaDesignPreview;
+          void main() => runApp(const BumaDesignPreview());
+          DART
+          sed -i 's|<title>.*</title>|<title>BUMA Premium V2</title>|' web/index.html
+      - run: flutter pub get
+      - run: flutter analyze --no-fatal-infos
+      - run: flutter test
+      - run: flutter build web --release --no-web-resources-cdn --target=lib/browser_preview.dart
+      - name: Check web bundle contents
+        run: |
+          test -s build/web/index.html
+          test -s build/web/main.dart.js
+          test -s build/web/canvaskit/canvaskit.wasm
+          test -d build/web/assets/assets/stitch_v2
+      - uses: actions/upload-artifact@v4
+        with:
+          name: buma-premium-v2-fixture-web
+          path: apps/mobile/build/web/
+          if-no-files-found: error
+          retention-days: 7
