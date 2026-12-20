@@ -9,6 +9,19 @@ import 'package:uuid/uuid.dart';
 part 'premium_ui.dart';
 
 void main() => runApp(const BumaApp());
+
+// The browser review entry point uses fixtures, never the storefront server.
+class BumaDesignPreview extends StatelessWidget {
+  const BumaDesignPreview({super.key});
+
+  @override
+  Widget build(BuildContext context) => MaterialApp(
+    debugShowCheckedModeBanner: false,
+    title: 'BUMA Premium V2 · Загварын үзүүлэн',
+    theme: _bumaTheme(null),
+    home: Home(api: _StitchDemoApi(), demo: true),
+  );
+}
 const apiUrl = String.fromEnvironment('BUMA_API_URL', defaultValue: 'http://10.0.2.2:4000');
 String money(Object? value) {
   final digits = value.toString();
