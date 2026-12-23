@@ -6,7 +6,7 @@ const base=process.env.BUMA_TEST_URL || 'http://localhost:4000';
 async function api(path,{token,body,status=200}={}) {
  const res=await fetch(base+path,{method:body===undefined?'GET':'POST',headers:{'content-type':'application/json',...(token?{authorization:'Bearer '+token}:{})},body:body===undefined?undefined:JSON.stringify(body)});
  const data=await res.json();
- assert.equal(res.status,status,JSON.stringify(data));
+ assert.equal(res.status,status,path);
  return data;
 }
 async function register(){
@@ -16,8 +16,12 @@ async function register(){
 }
 try {
  await api('/health');
- const buyer=await register(), seller=await register(), admin=await register(), other=await register();
- await pool.query("UPDATE accounts SET role='admin' WHERE email=$1",[admin.email]);
+ const buyer=await register(), seller=await register(), other=await register();
+ const {accessToken}=await api('/auth/login',{body:{
+   email:process.env.BUMA_ADMIN_EMAIL,password:process.env.BUMA_ADMIN_PASSWORD
+ },status:201});
+ const admin={token:accessToken};
+ assert.equal((await api('/me',{token:admin.token})).role,'admin');
  const sellerId=(await api('/me',{token:seller.token})).id;
  await api('/admin/sellers/'+sellerId+'/approve',{token:buyer.token,body:{},status:403});
  await api('/admin/sellers/'+sellerId+'/approve',{token:admin.token,body:{},status:201});

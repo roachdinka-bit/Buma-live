@@ -26,18 +26,17 @@ jobs:
       DATABASE_URL: postgresql://buma:test-only-password@localhost:5432/buma
       JWT_SECRET: test-only-secret-not-for-production-123456789
       PORT: 4000
+      BUMA_ADMIN_EMAIL: staging-admin@example.test
+      BUMA_ADMIN_PASSWORD: test-only-bootstrap-password
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: npm install
+      - run: npm ci --include=dev
         working-directory: services/api
       - name: Verify repeatable staging database initialization
         working-directory: services/api
-        env:
-          BUMA_ADMIN_EMAIL: staging-admin@example.test
-          BUMA_ADMIN_PASSWORD: test-only-bootstrap-password
         run: |
           node scripts/migrate.mjs
           node scripts/migrate.mjs
@@ -54,6 +53,7 @@ jobs:
             if curl -fsS http://localhost:4000/health; then break; fi
             sleep 1
           done
+          node scripts/check-staging.mjs http://127.0.0.1:4000
           node test/smoke.mjs
   flutter:
     runs-on: ubuntu-latest
