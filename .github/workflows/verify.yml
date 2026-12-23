@@ -39,8 +39,22 @@ jobs:
           BUMA_ADMIN_EMAIL: staging-admin@example.test
           BUMA_ADMIN_PASSWORD: test-only-bootstrap-password
         run: |
+          # Exercise an existing database, not only a clean install.
+          migration=../../database/003_supplier_sources.sql
+          temporary=$(mktemp)
+          mv "$migration" "$temporary"
+          trap 'if test -f "$temporary"; then mv "$temporary" "$migration"; fi' EXIT
+          node scripts/migrate.mjs
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          INSERT INTO accounts(id,email,password_hash,role,approved)
+            VALUES ('00000000-0000-4000-8000-000000000101','migration-seller@example.test','unused-test-hash','seller',true);
+          INSERT INTO products(id,seller_id,name,price_mnt,stock,active)
+            VALUES ('00000000-0000-4000-8000-000000000102','00000000-0000-4000-8000-000000000101','Existing product',9000,3,true);
+          SQL
+          mv "$temporary" "$migration"
           node scripts/migrate.mjs
           node scripts/migrate.mjs
+          test "$(psql "$DATABASE_URL" -Atc "SELECT count(*) FROM products WHERE id='00000000-0000-4000-8000-000000000102' AND name='Existing product' AND price_mnt=9000 AND stock=3 AND active AND supplier_provider IS NULL AND supplier_url IS NULL")" = "1"
           test "$(psql "$DATABASE_URL" -Atc "SELECT count(*) FROM accounts WHERE email='staging-admin@example.test' AND role='admin'")" = "1"
       - run: npm run build
         working-directory: services/api

@@ -1,7 +1,7 @@
 name: Verify BUMA Premium iOS simulator
 on:
   push:
-    branches: [codex/ios-premium]
+    branches: [codex/ios-premium, codex/premium-supplier-review]
     paths:
       - 'apps/mobile/**'
       - '.github/workflows/ios-preview.yml'

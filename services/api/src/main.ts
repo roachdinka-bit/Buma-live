@@ -1,4 +1,5 @@
 import 'reflect-metadata';
+import { supplierSource } from './sourcing';
 import { Controller, Get, Post, Param, Headers, Body, Module, HttpException, BadRequestException, ConflictException, UnauthorizedException, NotFoundException, ForbiddenException, ServiceUnavailableException, ParseUUIDPipe } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { Pool } from 'pg';
@@ -203,7 +204,7 @@ class ApiController {
   }
   @Get('seller/products') async sellerProducts(@Headers('authorization') header?:string) {
     const user=await seller(header);
-    return (await pool.query('SELECT id,name,price_mnt,stock,active FROM products WHERE seller_id=$1 ORDER BY id LIMIT 100',[user.id])).rows;
+    return (await pool.query('SELECT id,name,price_mnt,stock,active,supplier_provider,supplier_url FROM products WHERE seller_id=$1 ORDER BY id LIMIT 100',[user.id])).rows;
   }
   @Get('live/:id') async roomDetails(@Param('id',new ParseUUIDPipe()) id:string) {
     const result=await pool.query("SELECT r.id,r.title,r.status,p.id AS product_id,p.name,p.price_mnt,p.stock FROM live_rooms r JOIN accounts a ON a.id=r.seller_id LEFT JOIN products p ON p.id=r.pinned_product_id AND p.active AND p.stock>0 WHERE r.id=$1 AND r.status='live' AND a.approved AND a.role='seller'",[id]);
@@ -233,7 +234,8 @@ class ApiController {
     if(!body) throw new BadRequestException();
     const name=nameField(body.name),price=body.price_mnt,stock=body.stock;
     if(typeof price!=='number' || !Number.isInteger(price) || price<1 || price>2147483647 || typeof stock!=='number' || !Number.isInteger(stock) || stock<0 || stock>2147483647) throw new BadRequestException('Invalid price or stock');
-    const result=await pool.query('INSERT INTO products(seller_id,name,price_mnt,stock,active) VALUES($1,$2,$3,$4,true) RETURNING id,name,price_mnt,stock',[user.id,name,price,stock]);
+    const source=supplierSource(body.supplier_link);
+    const result=await pool.query('INSERT INTO products(seller_id,name,price_mnt,stock,active,supplier_provider,supplier_url) VALUES($1,$2,$3,$4,true,$5,$6) RETURNING id,name,price_mnt,stock,supplier_provider,supplier_url',[user.id,name,price,stock,source?.provider??null,source?.url??null]);
     return result.rows[0];
   }
   @Post('seller/live') async createRoom(@Body() body:Record<string,unknown>,@Headers('authorization') header?:string) {

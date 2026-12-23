@@ -11,6 +11,7 @@ services:
       - buma_pg:/var/lib/postgresql/data
       - ./database/001_initial.sql:/docker-entrypoint-initdb.d/001_initial.sql:ro
       - ./database/002_live_chat.sql:/docker-entrypoint-initdb.d/002_live_chat.sql:ro
+      - ./database/003_supplier_sources.sql:/docker-entrypoint-initdb.d/003_supplier_sources.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
       interval: 5s

@@ -26,6 +26,26 @@ class FixtureApi extends Api {
   }
 }
 
+class SellerFixtureApi extends Api {
+  Data? submitted;
+  @override
+  Future<dynamic> request(String path, {Data? body}) async {
+    switch (path) {
+      case 'seller/products':
+        if (body != null) {
+          submitted = body;
+          return {'id': 'source-product'};
+        }
+        return submitted == null ? [] : [
+          {...submitted!, 'id': 'source-product', 'active': true,
+            'supplier_provider': 'pinduoduo', 'supplier_url': submitted!['supplier_link']},
+        ];
+      case 'seller/live': case 'orders': return [];
+      default: throw StateError('Unexpected route: $path');
+    }
+  }
+}
+
 const captureFontPath = String.fromEnvironment('BUMA_UI_FONT');
 const iconFontPath = String.fromEnvironment('BUMA_ICON_FONT');
 
@@ -44,6 +64,47 @@ void main() {
       }
     }
     await loader.load();
+  });
+
+  testWidgets('Approved seller can save and copy a private supplier reference', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final api = SellerFixtureApi();
+    final messenger = tester.binding.defaultBinaryMessenger;
+    String? clipboard;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        clipboard = (call.arguments as Map)['text'] as String;
+      }
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+    await tester.pumpWidget(MaterialApp(home: AccountScreen(api: api, role: 'seller', onAdd: (_) {})));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Бараа нэмэх'));
+    await tester.pumpAndSettle();
+    final fields = find.byType(TextField);
+    expect(fields, findsNWidgets(4));
+    await tester.enterText(fields.at(0), 'Test product');
+    await tester.enterText(fields.at(1), '9900');
+    await tester.enterText(fields.at(2), '3');
+    const link = 'https://mobile.yangkeduo.com/goods.html?goods_id=123456';
+    await tester.enterText(fields.at(3), link);
+    await tester.tap(find.text('Хадгалах'));
+    await tester.pumpAndSettle();
+    expect(api.submitted?['supplier_link'], link);
+    expect(api.submitted?['price_mnt'], 9900);
+    expect(api.submitted?['stock'], 3);
+    expect(find.textContaining('Pinduoduo'), findsOneWidget);
+    await tester.tap(find.byTooltip('Нийлүүлэгчийн холбоосыг хуулах'));
+    await tester.pumpAndSettle();
+    expect(clipboard, link);
+    expect(tester.takeException(), isNull);
+
+    await tester.pumpWidget(MaterialApp(key: const ValueKey('buyer'), home: AccountScreen(api: api, role: 'buyer', onAdd: (_) {})));
+    await tester.pumpAndSettle();
+    expect(find.text('Бараа нэмэх'), findsNothing);
+    expect(find.byTooltip('Нийлүүлэгчийн холбоосыг хуулах'), findsNothing);
   });
 
   testWidgets('Live storefront, catalog, and cart work on a compact phone', (tester) async {
