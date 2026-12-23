@@ -3,6 +3,11 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+    inputs:
+      api_url:
+        description: Verified staging HTTPS origin (leave blank for in-app setup)
+        type: string
+        required: false
 permissions:
   contents: read
 jobs:
@@ -57,51 +62,66 @@ jobs:
           node test/smoke.mjs
   flutter:
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/mobile
+    env:
+      BUMA_API_URL: ${{ inputs.api_url || vars.BUMA_API_URL }}
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check configured HTTPS backend before embedding its address
+        if: env.BUMA_API_URL != ''
+        run: |
+          [[ "$BUMA_API_URL" == https://* ]]
+          node ../../services/api/scripts/check-staging.mjs "$BUMA_API_URL"
       - uses: subosito/flutter-action@v2
         with:
+          flutter-version: '3.50.4'
           channel: stable
-      - run: flutter pub get
-        working-directory: apps/mobile
-      - run: flutter analyze --no-fatal-infos
-        working-directory: apps/mobile
+          cache: true
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
-      - name: Generate Android wrapper
-        working-directory: apps/mobile
+      - run: flutter pub get --enforce-lockfile
+      - run: flutter analyze --no-pub
+      - name: Test the storefront and capture synthetic fixtures
         run: |
-          cp pubspec.yaml /tmp/buma-pubspec.yaml
-          cp lib/main.dart /tmp/buma-main.dart
-          flutter create --platforms=android --org mn.buma --project-name buma_live .
-          cp /tmp/buma-pubspec.yaml pubspec.yaml
-          cp /tmp/buma-main.dart lib/main.dart
-          python3 - <<'PY'
-          from pathlib import Path
-          p = Path("android/app/src/main/AndroidManifest.xml")
-          s = p.read_text()
-          perms = ["INTERNET", "CAMERA", "RECORD_AUDIO", "MODIFY_AUDIO_SETTINGS"]
-          for perm in perms:
-              name = "android.permission." + perm
-              if name not in s:
-                  s = s.replace("<application", '<uses-permission android:name="' + name + '" />\n    <application', 1)
-          s = s.replace('android:label="buma_live"', 'android:label="BUMA LIVE"')
-          p.write_text(s)
-          p = Path("android/app/src/debug/AndroidManifest.xml")
-          s = p.read_text()
-          if "usesCleartextTraffic" not in s:
-              s = s.replace("</manifest>", '<application android:usesCleartextTraffic="true" />\n</manifest>')
-          p.write_text(s)
-          PY
-      - run: flutter pub get
-        working-directory: apps/mobile
-      - run: flutter build apk --debug --dart-define=BUMA_API_URL=http://10.0.2.2:4000
-        working-directory: apps/mobile
+          fonts="$(dirname "$(realpath "$(command -v flutter)")")/cache/artifacts/material_fonts"
+          flutter test --no-pub --dart-define=BUMA_UI_CAPTURE=true \
+            --dart-define="BUMA_UI_FONT=$fonts/Roboto-Regular.ttf" \
+            --dart-define="BUMA_ICON_FONT=$fonts/MaterialIcons-Regular.otf"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: buma-design-preview
+          path: apps/mobile/build/buma-design-preview/*.png
+          if-no-files-found: error
+          retention-days: 7
+      - name: Build debug APK and verify signature, permissions and native libraries
+        run: |
+          flutter build apk --debug --no-pub --dart-define="BUMA_API_URL=$BUMA_API_URL"
+          tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          cd build/app/outputs/flutter-apk
+          "$tools/apksigner" verify --verbose app-debug.apk
+          "$tools/aapt" dump badging app-debug.apk > badging.txt
+          grep -F "package: name='mn.buma.buma_live'" badging.txt
+          for perm in INTERNET CAMERA RECORD_AUDIO MODIFY_AUDIO_SETTINGS; do
+            grep -F "android.permission.$perm'" badging.txt
+          done
+          unzip -Z1 app-debug.apk > files.txt
+          grep -Fx 'lib/arm64-v8a/libflutter.so' files.txt
+          grep -E '^lib/arm64-v8a/.*webrtc.*\.so$' files.txt
+          sha256sum app-debug.apk > app-debug.apk.sha256
+          echo "$GITHUB_SHA" > commit.txt
       - uses: actions/upload-artifact@v4
         with:
           name: buma-live-android-debug
-          path: apps/mobile/build/app/outputs/flutter-apk/app-debug.apk
+          path: |
+            apps/mobile/build/app/outputs/flutter-apk/app-debug.apk
+            apps/mobile/build/app/outputs/flutter-apk/app-debug.apk.sha256
+            apps/mobile/build/app/outputs/flutter-apk/commit.txt
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 14

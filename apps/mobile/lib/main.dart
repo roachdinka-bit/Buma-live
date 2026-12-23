@@ -1,15 +1,23 @@
 import 'dart:convert';
 import 'dart:async';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:livekit_client/livekit_client.dart' as lk;
 import 'package:uuid/uuid.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 part 'premium_ui.dart';
 
-void main() => runApp(const BumaApp());
-const apiUrl = String.fromEnvironment('BUMA_API_URL', defaultValue: 'http://10.0.2.2:4000');
+part 'server.dart';
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  final saved = await SharedPreferencesAsync().getString(_serverKey);
+  final api = Api()..baseUrl = serverOrigin(saved ?? '') ?? serverOrigin(apiUrl) ?? '';
+  runApp(BumaApp(api: api));
+}
+
 String money(Object? value) {
   final digits = value.toString();
   final grouped = digits.replaceAllMapped(RegExp(r'(\d)(?=(\d{3})+$)'), (m) => '${m[1]},');
@@ -21,6 +29,7 @@ class Api {
   String? token;
   String baseUrl=apiUrl;
   Future<dynamic> request(String path, {Data? body}) async {
+    if (baseUrl.isEmpty) throw StateError('No server configured');
     final uri = Uri.parse('$baseUrl/$path');
     final headers = {'Content-Type':'application/json', if(token != null) 'Authorization':'Bearer $token'};
     final res = await (body == null ? http.get(uri, headers: headers) : http.post(uri, headers:headers, body:jsonEncode(body))).timeout(const Duration(seconds:15));
@@ -71,7 +80,7 @@ class _HomeState extends State<Home> {
 
   void select(int index) => setState(() {
     page = index;
-    if (index < 2) feed = api.request(index == 0 ? 'live' : 'products');
+    if (index < 2 && (widget.demo || api.baseUrl.isNotEmpty)) feed = api.request(index == 0 ? 'live' : 'products');
     if (index == 0) featuredProducts = null;
   });
 
@@ -117,6 +126,7 @@ class _HomeState extends State<Home> {
     });
   }
   Future<bool> signIn() async {
+    if (api.baseUrl.isEmpty) { await configureServer(); return false; }
     if(api.token!=null) return true;
     final ok=await Navigator.push<bool>(context,MaterialPageRoute(builder:(_)=>Login(api:api)));
     if(mounted) setState((){});
@@ -139,31 +149,18 @@ class _HomeState extends State<Home> {
   }
   Future<void> configureServer() async {
     if(submitting||retryLocked){notice('Өмнөх захиалгыг шалгана уу');return;}
-    String draft=api.baseUrl;
-    final chosen=await showDialog<String>(context:context,builder:(ctx)=>AlertDialog(
-      title:const Text('Серверийн тохиргоо'),
-      content:Column(mainAxisSize:MainAxisSize.min,children:[
-        const Text('HTTPS сервер эсвэл debug туршилтын итгэмжлэгдсэн дотоод сүлжээний HTTP хаяг оруулна уу.'),
-        TextFormField(initialValue:draft,keyboardType:TextInputType.url,autocorrect:false,decoration:const InputDecoration(labelText:'API URL'),onChanged:(value)=>draft=value),
-      ]),
-      actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Болих')),FilledButton(onPressed:()=>Navigator.pop(ctx,draft.trim()),child:const Text('Холбох'))],
-    ));
-    if(chosen==null||!mounted)return;
-    final uri=Uri.tryParse(chosen);
-    final host=uri?.host??'';
-    final pieces=host.split('.').map(int.tryParse).toList();
-    final local=host=='localhost'||(pieces.length==4&&pieces.every((n)=>n!=null&&n>=0&&n<=255)&&(pieces[0]==10||pieces[0]==127||(pieces[0]==192&&pieces[1]==168)||(pieces[0]==172&&pieces[1]!>=16&&pieces[1]!<=31)));
-    if(uri==null||host.isEmpty||uri.userInfo.isNotEmpty||uri.hasQuery||uri.hasFragment||(uri.path.isNotEmpty&&uri.path!='/')||!(uri.scheme=='https'||(kDebugMode&&uri.scheme=='http'&&local))){
-      notice('HTTPS эсвэл debug дотоод сүлжээний хаяг оруулна уу');return;
-    }
-    final candidate=uri.origin;
-    try{
-      final response=await http.get(Uri.parse(candidate+'/health')).timeout(const Duration(seconds:8));
-      if(response.statusCode!=200||jsonDecode(response.body)['status']!='ok')throw Exception('Invalid health response');
-      if(!mounted||submitting||retryLocked)return;
-      setState((){api.baseUrl=candidate;api.token=null;cart.clear();orderKey=const Uuid().v4();page=0;featuredProducts=null;feed=api.request('live');});
-      notice('Сервер холбогдлоо. Дахин нэвтэрнэ үү.');
-    }catch(_){notice('Серверт холбогдох боломжгүй');}
+    final chosen = await showDialog<String>(
+      context: context, builder: (_) => _ServerDialog(api.baseUrl),
+    );
+    if (!mounted || chosen == null || chosen == api.baseUrl) return;
+    setState(() {
+      api.baseUrl = chosen;
+      api.token = null;
+      cart.clear();
+      orderKey = const Uuid().v4();
+      select(0);
+    });
+    notice('Сервер холбогдлоо. Дахин нэвтэрнэ үү.');
   }
   Future<void> openAccount() async {
     if(!await signIn()||!mounted)return;
@@ -223,6 +220,17 @@ class _HomeState extends State<Home> {
   }
 
   Widget _storefront() {
+    if (!widget.demo && api.baseUrl.isEmpty) {
+      return ListView(padding: const EdgeInsets.all(20), children: [
+        _LiveHero(featured: null, onWatch: null, onBrowse: openDemo, setup: true),
+        const SizedBox(height: 18),
+        _StatusPanel(
+          icon: Icons.dns_outlined, title: 'Туршилтын сервер',
+          description: 'Шууд худалдаа үзэхийн тулд серверээ холбоно уу.',
+          action: 'Сервер холбох', onAction: configureServer,
+        ),
+      ]);
+    }
     final isLive = page == 0;
     if (isLive) featuredProducts ??= _getHighlights();
     return FutureBuilder<dynamic>(

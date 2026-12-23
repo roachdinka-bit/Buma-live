@@ -2,14 +2,14 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:buma_live/main.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 class FixtureApi extends Api {
   final bool unavailable;
-  FixtureApi({this.unavailable = false});
+  FixtureApi({this.unavailable = false}) { baseUrl = 'https://example.test'; }
   @override
   Future<dynamic> request(String path, {Data? body}) async {
     if (unavailable) throw StateError('Offline');

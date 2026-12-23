@@ -114,8 +114,8 @@ class _LiveHero extends StatelessWidget {
   final Data? featured;
   final VoidCallback? onWatch;
   final VoidCallback onBrowse;
-  final bool demo;
-  const _LiveHero({required this.featured, required this.onWatch, required this.onBrowse, this.demo = false});
+  final bool demo, setup;
+  const _LiveHero({required this.featured, required this.onWatch, required this.onBrowse, this.setup = false, this.demo = false});
 
   @override
   Widget build(BuildContext context) => ClipRRect(
@@ -151,7 +151,7 @@ class _LiveHero extends StatelessWidget {
                 FilledButton.icon(
                   onPressed: onWatch ?? onBrowse,
                   icon: Icon(featured == null ? Icons.storefront_outlined : Icons.play_arrow_rounded, size: 20),
-                  label: Text(featured == null ? 'Дэлгүүр үзэх' : 'Шууд үзэх'),
+                  label: Text(setup ? 'Загварын үзүүлэн' : featured == null ? 'Дэлгүүр үзэх' : 'Шууд үзэх'),
                 ),
               ],
             ),
