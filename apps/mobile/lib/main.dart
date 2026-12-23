@@ -6,9 +6,15 @@ import 'package:http/http.dart' as http;
 import 'package:livekit_client/livekit_client.dart' as lk;
 import 'package:uuid/uuid.dart';
 
+part 'premium_ui.dart';
+
 void main() => runApp(const BumaApp());
 const apiUrl = String.fromEnvironment('BUMA_API_URL', defaultValue: 'http://10.0.2.2:4000');
-String money(Object? value) => '$value ₮';
+String money(Object? value) {
+  final digits = value.toString();
+  final grouped = digits.replaceAllMapped(RegExp(r'(\d)(?=(\d{3})+$)'), (m) => '${m[1]},');
+  return '$grouped ₮';
+}
 typedef Data = Map<String,dynamic>;
 
 class Api {
@@ -28,39 +34,87 @@ class Api {
 }
 
 class BumaApp extends StatelessWidget {
-  const BumaApp({super.key});
+  final Api? api;
+  final String? fontFamily;
+  const BumaApp({super.key, this.api, this.fontFamily});
   @override
   Widget build(BuildContext context) => MaterialApp(
     debugShowCheckedModeBanner:false, title:'BUMA LIVE',
-    theme:ThemeData(useMaterial3:true,colorScheme:ColorScheme.fromSeed(seedColor:const Color(0xffc51f43)),scaffoldBackgroundColor:const Color(0xfffaf9f8)),
-    home:const Home(),
+    theme: _bumaTheme(fontFamily),
+    home: Home(api: api),
   );
 }
 class Home extends StatefulWidget {
-  const Home({super.key});
+  final Api? api;
+  final bool demo;
+  const Home({super.key, this.api, this.demo = false});
   @override State<Home> createState()=>_HomeState();
 }
 class _HomeState extends State<Home> {
-  final api=Api();
+  late final api = widget.api ?? Api();
   final cart=<String,Data>{};
   String orderKey=const Uuid().v4();
   bool submitting=false;
   bool retryLocked=false;
   int page=0;
-  late Future<dynamic> feed=api.request('live');
-  void select(int index) => setState(() {page=index;if(index<2) feed=api.request(index==0?'live':'products');});
+  late Future<dynamic> feed = api.request('live');
+  Future<List<Data>>? featuredProducts;
+
+  Future<List<Data>> _getHighlights() async {
+    try {
+      final result = await api.request('products') as List;
+      return result.take(4).map((item) => Map<String, dynamic>.from(item as Map)).toList();
+    } catch (_) {
+      return [];
+    }
+  }
+
+  void select(int index) => setState(() {
+    page = index;
+    if (index < 2) feed = api.request(index == 0 ? 'live' : 'products');
+    if (index == 0) featuredProducts = null;
+  });
+
+  void openDemo() {
+    Navigator.push<void>(context, MaterialPageRoute(
+      builder: (_) => Home(api: _StitchDemoApi(), demo: true),
+    ));
+  }
   void notice(String text) {if(mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(text)));}
   void add(Data item) {
-    if(submitting||retryLocked) {notice('Өмнөх захиалгын төлөвийг шалгана уу');return;}
-    final id=(item['product_id']??item['id']) as String;
+    if (submitting || retryLocked) {
+      notice('Өмнөх захиалгын төлөвийг шалгана уу');
+      return;
+    }
+    final id = (item['product_id'] ?? item['id']) as String;
+    final quantity = (cart[id]?['quantity'] as int? ?? 0) + 1;
+    final stock = item['stock'] as int? ?? 0;
+    if (quantity > 100 || quantity > stock) {
+      notice('Үлдэгдэл хүрэлцэхгүй байна.');
+      return;
+    }
     setState(() {
-      final quantity=(cart[id]?['quantity'] as int? ?? 0)+1;
-      if(quantity<=100 && quantity<=(item['stock'] as int? ?? 0)) {
-        cart[id]={'product_id':id,'name':item['name'],'price_mnt':item['price_mnt'],'quantity':quantity};
-        orderKey=const Uuid().v4();
-      }
+      cart[id] = {
+        'product_id': id, 'name': item['name'], 'price_mnt': item['price_mnt'],
+        'quantity': quantity, 'stock': stock, if (widget.demo) 'art': item['art'],
+      };
+      orderKey = const Uuid().v4();
     });
-    notice('Сагсыг шалгана уу');
+    notice('Сагсанд нэмлээ.');
+  }
+  void changeQuantity(Data item, int delta) {
+    if (submitting || retryLocked) return;
+    final next = (item['quantity'] as int) + delta;
+    final id = item['product_id'] as String;
+    if (next > 100 || next > (item['stock'] as int)) return;
+    setState(() {
+      if (next <= 0) {
+        cart.remove(id);
+      } else {
+        cart[id] = {...item, 'quantity': next};
+      }
+      orderKey = const Uuid().v4();
+    });
   }
   Future<bool> signIn() async {
     if(api.token!=null) return true;
@@ -70,6 +124,7 @@ class _HomeState extends State<Home> {
   }
   Future<void> checkout() async {
     if(submitting||cart.isEmpty) return;
+    if (widget.demo) { notice('Энэ бол загварын үзүүлэн. Захиалга илгээгээгүй.'); return; }
     setState(()=>submitting=true);
     try {
       if(!await signIn()||!mounted)return;
@@ -106,7 +161,7 @@ class _HomeState extends State<Home> {
       final response=await http.get(Uri.parse(candidate+'/health')).timeout(const Duration(seconds:8));
       if(response.statusCode!=200||jsonDecode(response.body)['status']!='ok')throw Exception('Invalid health response');
       if(!mounted||submitting||retryLocked)return;
-      setState((){api.baseUrl=candidate;api.token=null;cart.clear();orderKey=const Uuid().v4();page=0;feed=api.request('live');});
+      setState((){api.baseUrl=candidate;api.token=null;cart.clear();orderKey=const Uuid().v4();page=0;featuredProducts=null;feed=api.request('live');});
       notice('Сервер холбогдлоо. Дахин нэвтэрнэ үү.');
     }catch(_){notice('Серверт холбогдох боломжгүй');}
   }
@@ -119,46 +174,242 @@ class _HomeState extends State<Home> {
     } catch(_){api.token=null;if(mounted){setState((){});notice('Дахин нэвтэрнэ үү');}}
   }
   Future<void> openLive(Data item) async {
+    if (widget.demo) {
+      await Navigator.push<void>(context, MaterialPageRoute(builder: (_) =>
+        _StitchLiveDemo(onAdd: () => add(_StitchDemoApi.products.first)),
+      ));
+      return;
+    }
     if(!await signIn()||!mounted)return;
     await Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>LiveView(api:api,id:item['id'] as String,title:item['title'].toString(),onAdd:add)));
   }
-  @override Widget build(BuildContext context)=>Scaffold(
-    appBar:AppBar(title:const Text('BUMA LIVE',style:TextStyle(fontWeight:FontWeight.w900,letterSpacing:-0.8)),actions:[
-      IconButton(onPressed:configureServer,tooltip:'Серверийн тохиргоо',icon:const Icon(Icons.settings_outlined)),
-      IconButton(onPressed:openAccount,icon:Icon(api.token==null?Icons.person_outline:Icons.verified_user_outlined)),
-      IconButton(onPressed:()=>select(page),icon:const Icon(Icons.refresh))]),
-    body:SafeArea(child:page==2?cartView():Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-      Padding(padding:const EdgeInsets.fromLTRB(20,12,20,16),child:Text(page==0?'Шууд худалдаа':'Бүтээгдэхүүн',style:Theme.of(context).textTheme.headlineMedium?.copyWith(fontWeight:FontWeight.bold))),
-      Expanded(child:FutureBuilder<dynamic>(future:feed,builder:(context,snapshot){
-        if(snapshot.connectionState!=ConnectionState.done)return const Center(child:CircularProgressIndicator());
-        if(snapshot.hasError)return Center(child:TextButton(onPressed:()=>select(page),child:const Text('Холболт амжилтгүй. Дахин оролдох')));
-        final items=(snapshot.data as List? ?? []);
-        if(items.isEmpty)return Center(child:Text(page==0?'Одоогоор шууд худалдаа байхгүй':'Одоогоор бүтээгдэхүүн байхгүй'));
-        return ListView.builder(padding:const EdgeInsets.all(16),itemCount:items.length,itemBuilder:(context,i){
-          final item=Map<String,dynamic>.from(items[i] as Map);
-          return Card(child:ListTile(
-            leading:CircleAvatar(child:Icon(page==0?Icons.live_tv:Icons.shopping_bag_outlined)),
-            title:Text((page==0?item['title']:item['name']).toString()),
-            subtitle:Text(page==0?'Шууд дамжуулалт':money(item['price_mnt'])),
-            trailing:page==0?const Icon(Icons.play_arrow):IconButton(onPressed:()=>add(item),icon:const Icon(Icons.add_shopping_cart)),
-            onTap:page==0?()=>openLive(item):null));
-        });
-      })),
-    ])),
-    bottomNavigationBar:NavigationBar(selectedIndex:page,onDestinationSelected:select,destinations:const [
-      NavigationDestination(icon:Icon(Icons.live_tv),label:'Шууд'),
-      NavigationDestination(icon:Icon(Icons.storefront_outlined),label:'Дэлгүүр'),
-      NavigationDestination(icon:Icon(Icons.shopping_bag_outlined),label:'Сагс'),
-    ]),
+  @override
+  Widget build(BuildContext context) {
+    final cartUnits = cart.values.fold<int>(0, (sum, item) => sum + (item['quantity'] as int));
+    return Scaffold(
+      appBar: AppBar(
+        title: const _Wordmark(),
+        actions: [
+          if (widget.demo) const Padding(padding: EdgeInsets.only(right: 12), child: Center(child: _Pill(label: 'ҮЗҮҮЛЭН'))),
+          if (!widget.demo) IconButton(onPressed: openDemo, tooltip: 'Загварын үзүүлэн', icon: const Icon(Icons.auto_awesome_outlined)),
+          if (!widget.demo) IconButton(onPressed: configureServer, tooltip: 'Серверийн тохиргоо', icon: const Icon(Icons.tune_rounded)),
+          if (!widget.demo) IconButton(
+            onPressed: openAccount,
+            tooltip: 'Миний бүртгэл',
+            icon: Icon(api.token == null ? Icons.person_outline_rounded : Icons.account_circle_rounded),
+          ),
+          const SizedBox(width: 8),
+        ],
+      ),
+      body: SafeArea(
+        top: false,
+        bottom: false,
+        child: page == 2 ? cartView() : _storefront(),
+      ),
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: page,
+        onDestinationSelected: select,
+        destinations: [
+          const NavigationDestination(icon: Icon(Icons.live_tv_outlined), selectedIcon: Icon(Icons.live_tv_rounded), label: 'Шууд'),
+          const NavigationDestination(icon: Icon(Icons.storefront_outlined), selectedIcon: Icon(Icons.storefront_rounded), label: 'Дэлгүүр'),
+          NavigationDestination(
+            icon: Badge.count(isLabelVisible: cartUnits > 0, count: cartUnits, child: const Icon(Icons.shopping_bag_outlined)),
+            selectedIcon: Badge.count(isLabelVisible: cartUnits > 0, count: cartUnits, child: const Icon(Icons.shopping_bag_rounded)),
+            label: 'Сагс',
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _storefront() {
+    final isLive = page == 0;
+    if (isLive) featuredProducts ??= _getHighlights();
+    return FutureBuilder<dynamic>(
+      key: ValueKey(isLive),
+      future: feed,
+      builder: (context, snapshot) {
+        final ready = snapshot.connectionState == ConnectionState.done;
+        final items = (ready && !snapshot.hasError ? snapshot.data as List? : null)
+            ?.map((entry) => Map<String, dynamic>.from(entry as Map))
+            .toList() ?? <Data>[];
+        return RefreshIndicator(
+          onRefresh: () async {
+            select(page);
+            try { await feed; } catch (_) { /* The feed shows its own error state. */ }
+          },
+          child: ListView(
+            key: PageStorageKey(isLive ? 'live-feed' : 'store-feed'),
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: const EdgeInsets.fromLTRB(20, 12, 20, 28),
+            children: [
+              Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 700),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (isLive) ...[
+                        _LiveHero(
+                          featured: items.isEmpty ? null : items.first,
+                          onWatch: items.isEmpty ? null : () => openLive(items.first),
+                          onBrowse: () => select(1),
+                          demo: widget.demo,
+                        ),
+                        const SizedBox(height: 21),
+                        FutureBuilder<List<Data>>(
+                          future: featuredProducts,
+                          builder: (context, snap) {
+                            final products = snap.data ?? [];
+                            if (products.isEmpty) return const SizedBox.shrink();
+                            return Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                _SectionHeading(
+                                  eyebrow: 'BUMA SHOP', title: 'Онцлох бүтээгдэхүүн',
+                                  onRefresh: () => select(1),
+                                  refreshLabel: 'Бүх бараа үзэх',
+                                  refreshIcon: Icons.arrow_forward_rounded,
+                                ),
+                                const SizedBox(height: 12),
+                                _productGrid(products.take(2).toList(), compact: true),
+                                const SizedBox(height: 27),
+                              ],
+                            );
+                          },
+                        ),
+                      ],
+                      if (!(widget.demo && isLive)) _SectionHeading(
+                        eyebrow: isLive ? 'BUMA LIVE' : 'BUMA SHOP',
+                        title: isLive ? 'Шууд худалдаа' : 'Дэлгүүр',
+                        subtitle: isLive ? null : 'Бараагаа сонгоод сагсандаа нэмээрэй.',
+                        onRefresh: () => select(page),
+                      ),
+                      const SizedBox(height: 14),
+                      if (!ready)
+                        const LinearProgressIndicator(minHeight: 3, semanticsLabel: 'Мэдээлэл уншиж байна')
+                      else if (snapshot.hasError)
+                        _StatusPanel(
+                          icon: Icons.cloud_off_outlined,
+                          title: 'Холболт түр тасарлаа',
+                          description: 'Сүлжээгээ шалгаад дахин оролдоорой.',
+                          action: 'Дахин оролдох',
+                          onAction: () => select(page),
+                        )
+                      else if (items.isEmpty)
+                        _StatusPanel(
+                          icon: isLive ? Icons.live_tv_outlined : Icons.inventory_2_outlined,
+                          title: isLive ? 'Одоогоор шууд дамжуулалтгүй' : 'Одоогоор бараа алга',
+                          description: isLive ? 'Шинэ шууд худалдаа эхлэхэд энд харагдана.' : 'Шинээр нэмэгдсэн бараа энд харагдана.',
+                        )
+                      else if (isLive)
+                        ...items.map((item) => Padding(
+                          padding: const EdgeInsets.only(bottom: 10),
+                          child: _LiveCard(item: item, onTap: () => openLive(item)),
+                        ))
+                      else
+                        _productGrid(items),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _productGrid(List<Data> items, {bool compact = false}) => LayoutBuilder(
+    builder: (context, limits) {
+      final scale = MediaQuery.textScalerOf(context).scale(16) / 16;
+      final columns = scale > 1.25 ? 1 : limits.maxWidth >= 650 && !compact ? 3 : limits.maxWidth >= 315 ? 2 : 1;
+      const spacing = 12.0;
+      final width = (limits.maxWidth - spacing * (columns - 1)) / columns;
+      return Wrap(spacing: spacing, runSpacing: spacing, children: [
+        for (final item in items)
+          SizedBox(width: width, child: _ProductCard(
+            item: item, onAdd: () => add(item), demo: widget.demo, compact: compact,
+          )),
+      ]);
+    },
   );
-  Widget cartView()=>Column(children:[
-    Expanded(child:ListView(children:cart.values.map((item)=>ListTile(title:Text(item['name'].toString()),subtitle:Text(money(item['price_mnt'])+' × '+item['quantity'].toString()),trailing:IconButton(onPressed:submitting||retryLocked?null:()=>setState((){cart.remove(item['product_id']);orderKey=const Uuid().v4();}),icon:const Icon(Icons.delete_outline)))).toList())),
-    Padding(padding:const EdgeInsets.all(20),child:Column(children:[
-      Text('Тооцоолсон дүн: '+money(cart.values.fold<int>(0,(sum,item)=>sum+(item['price_mnt'] as int)*(item['quantity'] as int)))),
-      const Text('Эцсийн үнийг сервер баталгаажуулна. Онлайн төлбөр хараахан идэвхгүй.'),
-      FilledButton(onPressed:submitting||cart.isEmpty?null:checkout,child:Text(submitting?'Уншиж байна…':retryLocked?'Дахин оролдох':'Захиалах')),
-    ])),
-  ]);
+
+  Widget cartView() {
+    final total = cart.values.fold<int>(0, (sum, item) => sum + (item['price_mnt'] as int) * (item['quantity'] as int));
+    final canChange = !submitting && !retryLocked;
+    final summary = _Surface(child: Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Wrap(alignment: WrapAlignment.spaceBetween, crossAxisAlignment: WrapCrossAlignment.center, spacing: 12, children: [
+          const Text('Нийт дүн', style: TextStyle(color: _BumaColor.muted, fontWeight: FontWeight.w700)),
+          Text(money(total), style: const TextStyle(color: _BumaColor.price, fontSize: 24, fontWeight: FontWeight.w900)),
+        ]),
+        const SizedBox(height: 8),
+        FilledButton(
+          onPressed: submitting ? null : checkout,
+          child: Text(submitting ? 'Уншиж байна…' : retryLocked ? 'Дахин оролдох' : 'Захиалах'),
+        ),
+        const SizedBox(height: 8),
+        Text(
+          widget.demo ? 'Энэ бол жишээ. Захиалга илгээхгүй.' : 'Эцсийн үнийг сервер баталгаажуулна. Онлайн төлбөр хараахан идэвхгүй.',
+          textAlign: TextAlign.center,
+          style: const TextStyle(color: _BumaColor.muted, fontSize: 12),
+        ),
+      ]),
+    ));
+    final lines = <Widget>[
+      const _SectionHeading(eyebrow: 'BUMA SHOP', title: 'Миний сагс'),
+      const SizedBox(height: 15),
+      if (cart.isEmpty)
+        _StatusPanel(icon: Icons.shopping_bag_outlined, title: 'Сагс хоосон байна',
+          description: 'Дэлгүүрээс дуртай бараагаа сонгоорой.', action: 'Дэлгүүр үзэх', onAction: () => select(1)),
+      for (final item in cart.values)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: _Surface(child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              SizedBox(width: 65, height: 79, child: _ProductArt(path: widget.demo ? item['art'] as String? : null)),
+              const SizedBox(width: 11),
+              Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(item['name'].toString(), style: const TextStyle(fontWeight: FontWeight.w800)),
+                const SizedBox(height: 3),
+                Text('${money(item['price_mnt'])} × ${item['quantity']}', style: const TextStyle(color: _BumaColor.price, fontWeight: FontWeight.w800)),
+                const SizedBox(height: 4),
+                Wrap(crossAxisAlignment: WrapCrossAlignment.center, children: [
+                  IconButton(tooltip: 'Тоо хасах', icon: const Icon(Icons.remove_rounded),
+                    onPressed: canChange ? () => changeQuantity(item, -1) : null),
+                  Text(item['quantity'].toString(), style: const TextStyle(fontWeight: FontWeight.w800)),
+                  IconButton(tooltip: 'Тоо нэмэх', icon: const Icon(Icons.add_rounded),
+                    onPressed: canChange && (item['quantity'] as int) < (item['stock'] as int)
+                      && (item['quantity'] as int) < 100 ? () => changeQuantity(item, 1) : null),
+                ]),
+              ])),
+              IconButton(
+                tooltip: 'Барааг сагснаас хасах',
+                onPressed: canChange ? () => changeQuantity(item, -(item['quantity'] as int)) : null,
+                icon: const Icon(Icons.close_rounded, size: 20),
+              ),
+            ]),
+          )),
+        ),
+    ];
+    return Center(child: ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 700),
+      child: LayoutBuilder(builder: (context, limits) {
+        final sticky = cart.isNotEmpty && limits.maxHeight > 480 &&
+          MediaQuery.textScalerOf(context).scale(16) <= 21;
+        return Column(children: [
+          Expanded(child: ListView(
+            padding: const EdgeInsets.fromLTRB(20, 12, 20, 12),
+            children: [...lines, if (cart.isNotEmpty && !sticky) summary],
+          )),
+          if (sticky) Padding(padding: const EdgeInsets.fromLTRB(20, 0, 20, 8), child: summary),
+        ]);
+      }),
+    ));
+  }
 }
 
 class Login extends StatefulWidget {
@@ -260,15 +511,117 @@ class _LiveViewState extends State<LiveView>{
     return null;
   }
   @override void dispose(){poll?.cancel();chatController.dispose();room.removeListener(changed);room.dispose();super.dispose();}
-  @override Widget build(BuildContext context){
-    final track=video,item=details;
-    return Scaffold(appBar:AppBar(title:Text(widget.title),actions:[IconButton(onPressed:refreshProduct,icon:const Icon(Icons.refresh))]),body:Column(children:[
-      Expanded(child:ColoredBox(color:Colors.black,child:Center(child:loading?const CircularProgressIndicator():track!=null?lk.VideoTrackRenderer(track):Text(error??'Дамжуулалт хүлээгдэж байна',style:const TextStyle(color:Colors.white))))),
-      if(host&&!loading&&error==null)FilledButton(onPressed:toggleBroadcast,child:Text(broadcasting?'Камер унтраах':'Камер асаах')),
-      if(item!=null&&item['product_id']!=null)ListTile(title:Text(item['name'].toString()),subtitle:Text(money(item['price_mnt'])),trailing:FilledButton(onPressed:()=>widget.onAdd(item),child:const Text('Сагсанд нэмэх'))),
-      SizedBox(height:120,child:ListView.builder(reverse:true,itemCount:messages.length,itemBuilder:(context,i){final m=messages[messages.length-1-i];return Padding(padding:const EdgeInsets.symmetric(horizontal:12,vertical:4),child:Text(m['author'].toString()+': '+m['body'].toString()));})),
-      SafeArea(top:false,child:Padding(padding:const EdgeInsets.symmetric(horizontal:12),child:Row(children:[Expanded(child:TextField(controller:chatController,maxLength:500,decoration:const InputDecoration(hintText:'Зурвас бичих',counterText:''),onSubmitted:(_)=>sendMessage())),IconButton(onPressed:sending?null:sendMessage,icon:const Icon(Icons.send))]))),
-    ]));
+  @override
+  Widget build(BuildContext context) {
+    final track = video, item = details;
+    return Scaffold(
+      backgroundColor: _BumaColor.video,
+      appBar: AppBar(
+        backgroundColor: _BumaColor.video,
+        foregroundColor: Colors.white,
+        title: Text(widget.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+        actions: [IconButton(onPressed: refreshProduct, tooltip: 'Бараа шинэчлэх', icon: const Icon(Icons.refresh_rounded))],
+      ),
+      body: SafeArea(
+        top: false,
+        child: LayoutBuilder(builder: (context, space) => ListView(
+          padding: const EdgeInsets.fromLTRB(16, 6, 16, 16),
+          children: [
+            ClipRRect(
+              borderRadius: BorderRadius.circular(20),
+              child: ColoredBox(
+                color: _BumaColor.ink,
+                child: SizedBox(
+                  height: (space.maxHeight * .62).clamp(180.0, 580.0).toDouble(),
+                  child: Stack(fit: StackFit.expand, children: [
+                    if (track != null)
+                      lk.VideoTrackRenderer(track)
+                    else ...[
+                      const IgnorePointer(child: CustomPaint(painter: _BroadcastLines())),
+                      Center(
+                        child: Padding(
+                          padding: const EdgeInsets.all(18),
+                          child: loading
+                              ? const CircularProgressIndicator(color: _BumaColor.rose, semanticsLabel: 'Шууд дамжуулалтад холбогдож байна')
+                              : Text(error ?? 'Дамжуулалт хүлээгдэж байна', textAlign: TextAlign.center, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700)),
+                        ),
+                      ),
+                    ],
+                    if (track != null)
+                      const Positioned(top: 12, left: 12, child: _Pill(label: 'ОДОО ШУУД', live: true, onDark: true)),
+                    if (track != null && messages.isNotEmpty)
+                      Positioned(left: 12, right: 34, bottom: 12, child: _LiveChatBubble(
+                        text: '${messages.last['author']}: ${messages.last['body']}',
+                      )),
+                  ]),
+                ),
+              ),
+            ),
+            if (host && !loading && error == null) ...[
+              const SizedBox(height: 10),
+              FilledButton.icon(
+                onPressed: toggleBroadcast,
+                icon: Icon(broadcasting ? Icons.videocam_off_outlined : Icons.videocam_outlined),
+                label: Text(broadcasting ? 'Камер унтраах' : 'Камер асаах'),
+              ),
+            ],
+            if (item != null && item['product_id'] != null) ...[
+              const SizedBox(height: 12),
+              _Surface(child: Padding(
+                padding: const EdgeInsets.all(14),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  const _Pill(label: 'ОНЦОЛСОН БАРАА'),
+                  const SizedBox(height: 8),
+                  Text(item['name'].toString(), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+                  Text(money(item['price_mnt']), style: const TextStyle(color: _BumaColor.accent, fontWeight: FontWeight.w700)),
+                  const SizedBox(height: 8),
+                  FilledButton(onPressed: () => widget.onAdd(item), child: const Text('Сагсанд нэмэх')),
+                ]),
+              )),
+            ],
+            const SizedBox(height: 16),
+            const Text('Шууд чат', style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w800)),
+            const SizedBox(height: 6),
+            if (messages.isEmpty)
+              const Text('Зурвас хараахан алга.', style: TextStyle(color: Color(0xffbcc5dc)))
+            else
+              _Surface(child: SizedBox(
+                height: 128,
+                child: ListView.builder(
+                  reverse: true,
+                  padding: const EdgeInsets.all(10),
+                  itemCount: messages.length,
+                  itemBuilder: (context, i) {
+                    final message = messages[messages.length - 1 - i];
+                    return Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 4),
+                      child: Text.rich(TextSpan(children: [
+                        TextSpan(text: message['author'].toString() + ': ', style: const TextStyle(fontWeight: FontWeight.w800)),
+                        TextSpan(text: message['body'].toString()),
+                      ])),
+                    );
+                  },
+                ),
+              )),
+            const SizedBox(height: 10),
+            Row(children: [
+              Expanded(child: TextField(
+                controller: chatController,
+                maxLength: 500,
+                decoration: const InputDecoration(hintText: 'Зурвас бичих', counterText: ''),
+                onSubmitted: (_) => sendMessage(),
+              )),
+              const SizedBox(width: 6),
+              IconButton.filled(
+                onPressed: sending ? null : sendMessage,
+                tooltip: 'Зурвас илгээх',
+                icon: const Icon(Icons.send_rounded),
+              ),
+            ]),
+          ],
+        )),
+      ),
+    );
   }
 }
 
