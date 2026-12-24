@@ -48,18 +48,13 @@ jobs:
           test "$(psql "$DATABASE_URL" -Atc "SELECT count(*) FROM accounts WHERE email='staging-admin@example.test' AND role='admin'")" = "1"
       - run: npm run build
         working-directory: services/api
-      - name: Run API integration tests
+      - name: Run API and two-client WebRTC integration tests
         working-directory: services/api
         run: |
-          node dist/main.js > /tmp/buma-api.log 2>&1 &
-          pid=$!
-          trap 'kill "$pid" 2>/dev/null || true; cat /tmp/buma-api.log' EXIT
-          for i in {1..30}; do
-            if curl -fsS http://localhost:4000/health; then break; fi
-            sleep 1
-          done
-          node scripts/check-staging.mjs http://127.0.0.1:4000
-          node test/smoke.mjs
+          curl --fail --location --retry 3 -o livekit.tar.gz https://github.com/livekit/livekit/releases/download/v1.14.1/livekit_1.14.1_linux_amd64.tar.gz
+          echo "29343c0fec9fd0ef87e68fd339eb7aae4b8c9c22217db7b5695bb0290f91eb54  livekit.tar.gz" | sha256sum -c
+          tar xf livekit.tar.gz livekit-server
+          LIVEKIT_BIN=./livekit-server timeout 90 bash test/run-local.sh
   flutter:
     runs-on: ubuntu-latest
     defaults:

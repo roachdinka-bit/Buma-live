@@ -1,3 +1,4 @@
+import {checkStream} from './streaming.mjs';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import pg from 'pg';
@@ -26,6 +27,7 @@ try {
  await api('/admin/sellers/'+sellerId+'/approve',{token:buyer.token,body:{},status:403});
  await api('/admin/sellers/'+sellerId+'/approve',{token:admin.token,body:{},status:201});
  const product=await api('/seller/products',{token:seller.token,body:{name:'Test product',price_mnt:12000,stock:2},status:201});
+ await api('/seller/live',{token:buyer.token,body:{title:'Forbidden'},status:403});
  const room=await api('/seller/live',{token:seller.token,body:{title:'Test room'},status:201});
  await api('/seller/live/'+room.id+'/pin/'+product.id,{token:seller.token,body:{},status:201});
  assert.equal((await api('/live/'+room.id)).product_id,product.id);
@@ -47,6 +49,7 @@ try {
  await api('/admin/live/'+room.id+'/chat/'+chat.id+'/hide',{token:admin.token,body:{},status:201});
  assert.equal((await api('/live/'+room.id+'/chat',{token:buyer.token})).length,0);
  await api('/live/'+room.id+'/end',{token:other.token,body:{},status:404});
+ await checkStream(api,room.id,seller,buyer,admin);
  await api('/live/'+room.id+'/end',{token:seller.token,body:{},status:201});
  await api('/live/'+room.id,{status:404});
  console.log('BUMA API integration checks passed');

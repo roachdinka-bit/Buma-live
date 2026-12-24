@@ -12,3 +12,4 @@ coverage/
 
 .flutter-plugins-dependencies
 *.iml
+*-test.log
