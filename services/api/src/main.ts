@@ -1,11 +1,11 @@
 import 'reflect-metadata';
-import { Controller, Get, Post, Param, Headers, Body, Module, HttpException, BadRequestException, ConflictException, UnauthorizedException, NotFoundException, ForbiddenException, ServiceUnavailableException, ParseUUIDPipe } from '@nestjs/common';
+import { Controller, Get, Post, Param, Headers, Body, Module, HttpException, BadRequestException, ConflictException, UnauthorizedException, NotFoundException, ForbiddenException, ParseUUIDPipe } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { Pool } from 'pg';
 import jwt from 'jsonwebtoken';
-import { randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
+import { randomBytes, randomUUID, scrypt, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
-import { AccessToken, RoomServiceClient } from 'livekit-server-sdk';
+import { prepareStream, disconnectStream, streamAccess } from './streaming';
 
 const required = (name: string): string => {
   const value = process.env[name];
@@ -95,14 +95,7 @@ class ApiController {
     const row=(await pool.query("UPDATE live_rooms SET status='ended' WHERE id=$1 AND (seller_id=$2 OR $3='admin') RETURNING id,status",[id,user.id,user.role])).rows[0];
     if(!row) throw new NotFoundException();
     // Mark the room ended before contacting LiveKit; retries can repeat the disconnect.
-    const url=process.env.LIVEKIT_URL,key=process.env.LIVEKIT_API_KEY,secret=process.env.LIVEKIT_API_SECRET;
-    if(url&&key&&secret) {
-      try {
-        const service=new RoomServiceClient(url.replace(/^ws:/,'http:').replace(/^wss:/,'https:'),key,secret);
-        const rooms=await service.listRooms([id]);
-        if(rooms.length) await service.deleteRoom(id);
-      } catch {throw new ServiceUnavailableException('Room ended in catalog; streaming disconnect must be retried');}
-    }
+    await disconnectStream(row.id);
     return row;
   }
   @Get('live/:id/chat') async chat(@Param('id',new ParseUUIDPipe()) id:string,@Headers('authorization') header?:string) {
@@ -239,7 +232,9 @@ class ApiController {
   @Post('seller/live') async createRoom(@Body() body:Record<string,unknown>,@Headers('authorization') header?:string) {
     const user=await seller(header);
     const title=nameField(body?.title);
-    const result=await pool.query("INSERT INTO live_rooms(seller_id,title,status) VALUES($1,$2,'live') RETURNING id,title,status",[user.id,title]);
+    const id = randomUUID();
+    await prepareStream(id);
+    const result=await pool.query("INSERT INTO live_rooms(seller_id,title,status,id) VALUES($1,$2,'live',$3) RETURNING id,title,status",[user.id,title,id]);
     return result.rows[0];
   }
   @Post('seller/live/:id/pin/:productId') async pin(@Param('id',new ParseUUIDPipe()) id:string,@Param('productId',new ParseUUIDPipe()) productId:string,@Headers('authorization') header?:string) {
@@ -260,21 +255,32 @@ class ApiController {
   }
   @Post('live/:id/token') async token(@Param('id',new ParseUUIDPipe()) id:string,@Headers('authorization') header?:string) {
     const user=await account(header);
-    const result=await pool.query("SELECT r.* FROM live_rooms r JOIN accounts a ON a.id=r.seller_id WHERE r.id=$1 AND r.status='live' AND a.role='seller' AND a.approved",[id]);
-    const room=result.rows[0];
-    if (!room) throw new NotFoundException();
-    const host=user.id===room.seller_id && user.role==='seller' && user.approved;
-    if (user.id===room.seller_id && !host) throw new ForbiddenException();
-    if (!process.env.LIVEKIT_URL || !process.env.LIVEKIT_API_KEY || !process.env.LIVEKIT_API_SECRET) throw new ServiceUnavailableException('Streaming is not configured');
-    const token=new AccessToken(process.env.LIVEKIT_API_KEY,process.env.LIVEKIT_API_SECRET,{identity:user.id,ttl:'10m'});
-    token.addGrant({room:id,roomJoin:true,canPublish:host,canSubscribe:true,canPublishData:false,canUpdateOwnMetadata:false});
-    return {url:process.env.LIVEKIT_URL,token:await token.toJwt(),host};
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      // Serialize host re-provisioning after an idle timeout with end/moderation.
+      const room = (await client.query(`
+        SELECT r.id, r.seller_id FROM live_rooms r JOIN accounts a ON a.id=r.seller_id
+        WHERE r.id=$1 AND r.status='live' AND a.role='seller' AND a.approved
+        FOR SHARE OF r, a`, [id])).rows[0];
+      if (!room) throw new NotFoundException();
+      const host = user.id === room.seller_id;
+      if (host) await prepareStream(room.id);
+      const result = await streamAccess(room.id, user.id, host);
+      await client.query('COMMIT');
+      return result;
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
   }
 }
 @Module({controllers:[ApiController]})
 class AppModule {}
 async function bootstrap() {
   const app=await NestFactory.create(AppModule);
-  await app.listen(Number(process.env.PORT || 4000),'0.0.0.0');
+  await app.listen(Number(process.env.PORT || 4000),process.env.NODE_ENV === 'test' ? '127.0.0.1' : '0.0.0.0');
 }
 bootstrap().catch(error=>{console.error(error.message);process.exit(1);});

@@ -4,7 +4,7 @@ services:
     runtime: node
     plan: free
     region: singapore
-    buildCommand: cd services/api && npm install --include=dev --no-audit --no-fund && npm run build
+    buildCommand: cd services/api && npm ci --include=dev --no-audit --no-fund && npm run build
     startCommand: cd services/api && node scripts/migrate.mjs && npm start
     healthCheckPath: /health
     envVars:
