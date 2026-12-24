@@ -13,6 +13,7 @@ dependencies:
   shared_preferences: ^2.5.6
   uuid: ^4.5.1
 dev_dependencies:
+  shared_preferences_platform_interface: ^2.4.2
   flutter_test:
     sdk: flutter
   flutter_lints: ^5.0.0

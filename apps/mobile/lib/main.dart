@@ -26,6 +26,20 @@ String money(Object? value) {
 }
 typedef Data = Map<String,dynamic>;
 
+String statusLabel(Object? value) => switch (value) {
+  'pending_payment' => 'Төлбөр хүлээгдэж байна',
+  'paid' => 'Төлбөр төлсөн',
+  'cancelled' => 'Цуцлагдсан',
+  'fulfilled' => 'Хүргэгдсэн',
+  'live' => 'Шууд',
+  'ended' => 'Дууссан',
+  'draft' => 'Ноорог',
+  'buyer' => 'Худалдан авагч',
+  'seller' => 'Худалдагч',
+  'admin' => 'Админ',
+  _ => 'Тодорхойгүй',
+};
+
 class ApiException implements Exception {
   final int status;
   const ApiException(this.status);
@@ -86,6 +100,7 @@ class _HomeState extends State<Home> {
   }
 
   void select(int index) => setState(() {
+    ScaffoldMessenger.of(context).clearSnackBars();
     page = index;
     if (index < 2 && (widget.demo || api.baseUrl.isNotEmpty)) feed = api.request(index == 0 ? 'live' : 'products');
     if (index == 0) featuredProducts = null;
@@ -139,20 +154,90 @@ class _HomeState extends State<Home> {
     if(mounted) setState((){});
     return ok==true;
   }
+  // Each device keeps one unresolved order per server and authenticated buyer.
+  // Store no passwords or bearer tokens. Never submit a restored cart automatically.
+  String? pendingOwner;
+
+  Future<bool> restoreOrder(String owner) async {
+    final raw = await SharedPreferencesAsync().getString(owner);
+    if (!mounted || raw == null) return false;
+    final saved = jsonDecode(raw) as Data;
+    if (retryLocked && pendingOwner == owner && saved['key'] == orderKey) return false;
+    final lines = Map<String, Data>.from(saved['cart'] as Map);
+    setState(() {
+      orderKey = saved['key'] as String;
+      cart..clear()..addAll(lines);
+      pendingOwner = owner;
+      retryLocked = true;
+      page = 2;
+    });
+    ScaffoldMessenger.of(context).clearSnackBars();
+    return true;
+  }
+
   Future<void> checkout() async {
-    if(submitting||cart.isEmpty) return;
-    if (widget.demo) { notice('Энэ бол загварын үзүүлэн. Захиалга илгээгээгүй.'); return; }
-    setState(()=>submitting=true);
+    if (submitting || cart.isEmpty) return;
+    if (widget.demo) {
+      notice('Энэ бол загварын үзүүлэн. Захиалга илгээгээгүй.');
+      return;
+    }
+    setState(() => submitting = true);
     try {
-      if(!await signIn()||!mounted)return;
-      final result=await api.request('orders',body:{'idempotency_key':orderKey,'items':cart.values.map((e)=>{'product_id':e['product_id'],'quantity':e['quantity']}).toList()});
-      if(!mounted)return;
-      setState(() {cart.clear();orderKey=const Uuid().v4();retryLocked=false;});
-      notice('Захиалга бүртгэгдлээ. Төлбөр: '+money(result['total_mnt'])+'. Төлбөр хүлээгдэж байна.');
+      if (!await signIn() || !mounted) return;
+      final me = await api.request('me');
+      if (!mounted) return;
+      if (me['role'] != 'buyer') {
+        notice('Худалдан авагчийн бүртгэлээр нэвтэрнэ үү.');
+        return;
+      }
+      final owner = 'order.${api.baseUrl}.${me['id']}';
+      if (pendingOwner != null && pendingOwner != owner) {
+        notice('Өмнөх захиалгыг хийсэн бүртгэлээрээ нэвтэрнэ үү.');
+        return;
+      }
+      if (await restoreOrder(owner) || !mounted) return;
+      final storage = SharedPreferencesAsync();
+      await storage.setString(owner, jsonEncode({'key':orderKey,'cart':cart}));
+      if (!mounted) return;
+      setState(() {
+        pendingOwner = owner;
+        retryLocked = true;
+      });
+      final items = [
+        for (final line in cart.values)
+          {'product_id': line['product_id'], 'quantity': line['quantity']},
+      ];
+      Data result;
+      try {
+        result = await api.request('orders', body: {'idempotency_key':orderKey,'items':items}) as Data;
+      } on ApiException catch (failure) {
+        if (![400, 403, 409].contains(failure.status)) rethrow;
+        await storage.remove(owner);
+        if (!mounted) return;
+        setState(() {
+          retryLocked = false;
+          pendingOwner = null;
+          orderKey = const Uuid().v4();
+        });
+        notice('Захиалга хүлээн авсангүй. Барааны үлдэгдэл болон сагсаа шалгана уу.');
+        return;
+      }
+      await storage.remove(owner);
+      if (!mounted) return;
+      setState(() {
+        cart.clear();
+        orderKey = const Uuid().v4();
+        retryLocked = false;
+        pendingOwner = null;
+      });
+      notice(result['status'] == 'cancelled'
+        ? 'Энэ захиалга цуцлагдсан байна.'
+        : 'Захиалга бүртгэгдлээ. ${money(result['total_mnt'])} · ${statusLabel(result['status'])}');
     } catch (_) {
-      if(mounted)setState(()=>retryLocked=true);
-      notice('Захиалгын төлөв тодорхойгүй. Ижил захиалгаар дахин оролдоно уу.');
-    } finally {if(mounted)setState(()=>submitting=false);}
+      if (!retryLocked) notice('Захиалга илгээж чадсангүй. Дахин оролдоно уу.');
+    } finally {
+      if (mounted) setState(() => submitting = false);
+    }
   }
   Future<void> configureServer() async {
     if(submitting||retryLocked){notice('Өмнөх захиалгыг шалгана уу');return;}
@@ -165,16 +250,30 @@ class _HomeState extends State<Home> {
       api.token = null;
       cart.clear();
       orderKey = const Uuid().v4();
-      select(0);
+      page = 0;
+      featuredProducts = null;
+      feed = api.request('live');
     });
     notice('Сервер холбогдлоо. Дахин нэвтэрнэ үү.');
   }
   Future<void> openAccount() async {
-    if(!await signIn()||!mounted)return;
+    if (submitting || !await signIn() || !mounted) return;
     try {
-      final me=await api.request('me');
+      final me = await api.request('me');
+      if (me['role'] == 'buyer' && !retryLocked &&
+          await restoreOrder('order.${api.baseUrl}.${me['id']}')) return;
       if(!mounted)return;
-      await Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>AccountScreen(api:api,role:me['role'].toString(),onAdd:add)));
+      final logout = await Navigator.push<bool>(context, MaterialPageRoute(builder: (_) =>
+        AccountScreen(api:api, role:me['role'].toString(), onAdd:add)));
+      if (!mounted) return;
+      if (logout == true) {
+        api.token = null;
+        cart.clear();
+        orderKey = const Uuid().v4();
+        pendingOwner = null;
+        retryLocked = false;
+      }
+      select(page);
     } catch(_){api.token=null;if(mounted){setState((){});notice('Дахин нэвтэрнэ үү');}}
   }
   Future<void> openLive(Data item) async {
@@ -186,6 +285,7 @@ class _HomeState extends State<Home> {
     }
     if(!await signIn()||!mounted)return;
     await Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>LiveView(api:api,id:item['id'] as String,title:item['title'].toString(),onAdd:add)));
+    if (mounted) select(page);
   }
   @override
   Widget build(BuildContext context) {
@@ -376,6 +476,11 @@ class _HomeState extends State<Home> {
     final lines = <Widget>[
       const _SectionHeading(eyebrow: 'BUMA SHOP', title: 'Миний сагс'),
       const SizedBox(height: 15),
+      if (retryLocked && !submitting)
+        const Padding(padding: EdgeInsets.only(bottom: 16), child: _StatusPanel(
+          icon: Icons.history_rounded, title: 'Захиалгын төлөв тодорхойгүй',
+          description: 'Өмнөх захиалгаа шалгаад дахин оролдоно уу. Нэг захиалга давхар бүртгэгдэхгүй.',
+        )),
       if (cart.isEmpty)
         _StatusPanel(icon: Icons.shopping_bag_outlined, title: 'Сагс хоосон байна',
           description: 'Дэлгүүрээс дуртай бараагаа сонгоорой.', action: 'Дэлгүүр үзэх', onAction: () => select(1)),
@@ -483,7 +588,12 @@ class _AccountScreenState extends State<AccountScreen> {
     if(busy)return;
     setState(()=>busy=true);
     try{await widget.api.request(path,body:data);await reload();}
-    catch(_){if(mounted)setState(()=>error='Үйлдэл амжилтгүй. Дахин оролдоно уу.');}
+    on ApiException catch (failure) {
+      if (mounted) setState(() => error = failure.status == 503 && path.endsWith('/end')
+          ? 'Дамжуулалтыг жагсаалтаас хаслаа. Холболтыг салгахын тулд дахин дуусгана уу.'
+          : failure.status == 503 ? 'Дамжуулалтын сервертэй холбогдож чадсангүй.'
+          : 'Үйлдэл амжилтгүй. Мэдээллээ шалгана уу.');
+    } catch (_) { if (mounted) setState(() => error = 'Сүлжээгээ шалгана уу.'); }
     finally{if(mounted)setState(()=>busy=false);}
   }
   Future<void> create(bool product) async {
@@ -502,23 +612,28 @@ class _AccountScreenState extends State<AccountScreen> {
     final id=await showDialog<String>(context:context,builder:(ctx)=>SimpleDialog(title:const Text('Бараа сонгох'),children:available.map((p)=>SimpleDialogOption(onPressed:()=>Navigator.pop(ctx,p['id'].toString()),child:Text(p['name'].toString()))).toList()));
     if(id!=null&&mounted)await action('seller/live/'+room['id'].toString()+'/pin/'+id,{});
   }
-  @override Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:Text(widget.role=='seller'?'Худалдагч':widget.role=='admin'?'Удирдлага':'Миний захиалга'),actions:[IconButton(onPressed:busy?null:reload,icon:const Icon(Icons.refresh))]),body:ListView(padding:const EdgeInsets.all(16),children:[
+  @override Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:Text(widget.role=='seller'?'Худалдагч':widget.role=='admin'?'Удирдлага':'Миний захиалга'),actions:[
+    IconButton(onPressed:busy?null:reload,icon:const Icon(Icons.refresh)),
+    IconButton(tooltip:'Гарах', onPressed:busy?null:()=>Navigator.pop(context,true),icon:const Icon(Icons.logout_rounded)),
+  ]),body:ListView(padding:const EdgeInsets.all(16),children:[
     if(busy)const LinearProgressIndicator(),
     if(error!=null)Text(error!),
+    if(!busy && error==null && widget.role=='buyer' && orders.isEmpty)
+      const _StatusPanel(icon: Icons.receipt_long_outlined, title:'Захиалга алга', description:'Таны захиалгууд энд харагдана.'),
     if(widget.role=='seller')...[
       FilledButton(onPressed:busy?null:()=>create(true),child:const Text('Бараа нэмэх')),
       FilledButton(onPressed:busy?null:()=>create(false),child:const Text('Шууд худалдаа үүсгэх')),
       ...products.map((p)=>ListTile(title:Text(p['name'].toString()),subtitle:Text(money(p['price_mnt'])+' · '+p['stock'].toString()))),
     ],
-    if(widget.role=='admin')...accounts.map((a)=>ListTile(title:Text(a['email'].toString()),subtitle:Text(a['role'].toString()),trailing:a['role']=='buyer'?TextButton(onPressed:busy?null:()=>action('admin/sellers/'+a['id'].toString()+'/approve',{}),child:const Text('Худалдагч болгох')):null)),
+    if(widget.role=='admin')...accounts.map((a)=>ListTile(title:Text(a['email'].toString()),subtitle:Text(statusLabel(a['role'])),trailing:a['role']=='buyer'?TextButton(onPressed:busy?null:()=>action('admin/sellers/'+a['id'].toString()+'/approve',{}),child:const Text('Худалдагч болгох')):null)),
     ...rooms.map((r)=>Card(child:Column(children:[
-      ListTile(title:Text(r['title'].toString()),subtitle:Text(r['status'].toString())),
+      ListTile(title:Text(r['title'].toString()),subtitle:Text(statusLabel(r['status']))),
       if(r['status']=='live')Wrap(children:[
         if(widget.role=='seller')TextButton(onPressed:busy?null:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>LiveView(api:widget.api,id:r['id'].toString(),title:r['title'].toString(),onAdd:widget.onAdd))),child:const Text('Дамжуулах')),
         if(widget.role=='seller')TextButton(onPressed:busy?null:()=>pin(r),child:const Text('Бараа тогтоох')),
         TextButton(onPressed:busy?null:()=>action('live/'+r['id'].toString()+'/end',{}),child:const Text('Дуусгах')),
       ]),
     ]))),
-    ...orders.map((o)=>ListTile(title:Text(money(o['total_mnt'])),subtitle:Text(o['status'].toString()),trailing:o['status']=='pending_payment'?TextButton(onPressed:busy?null:()=>action('orders/'+o['id'].toString()+'/cancel',{}),child:const Text('Цуцлах')):null)),
+    ...orders.map((o)=>ListTile(title:Text(money(o['total_mnt'])),subtitle:Text(statusLabel(o['status'])),trailing:o['status']=='pending_payment'?TextButton(onPressed:busy?null:()=>action('orders/'+o['id'].toString()+'/cancel',{}),child:const Text('Цуцлах')):null)),
   ]));
 }
