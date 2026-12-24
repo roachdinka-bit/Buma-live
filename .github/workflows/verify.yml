@@ -87,7 +87,7 @@ jobs:
         run: |
           fonts="$(dirname "$(realpath "$(command -v flutter)")")/cache/artifacts/material_fonts"
           flutter test --no-pub --dart-define=BUMA_UI_CAPTURE=true \
-            --dart-define="BUMA_UI_FONT=$fonts/Roboto-Regular.ttf" \
+            --dart-define="BUMA_UI_FONT=/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf" \
             --dart-define="BUMA_ICON_FONT=$fonts/MaterialIcons-Regular.otf"
       - uses: actions/upload-artifact@v4
         with:
@@ -108,7 +108,7 @@ jobs:
           done
           unzip -Z1 app-debug.apk > files.txt
           grep -Fx 'lib/arm64-v8a/libflutter.so' files.txt
-          grep -E '^lib/arm64-v8a/.*webrtc.*\.so$' files.txt
+          grep -Fx 'lib/arm64-v8a/libjingle_peerconnection_so.so' files.txt
           sha256sum app-debug.apk > app-debug.apk.sha256
           echo "$GITHUB_SHA" > commit.txt
       - uses: actions/upload-artifact@v4

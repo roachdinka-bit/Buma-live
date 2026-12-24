@@ -103,9 +103,9 @@ void main() {
     await tester.tap(find.widgetWithText(NavigationDestination, 'Сагс'));
     await tester.pumpAndSettle();
     expect(find.text('120,000 ₮ × 1'), findsOneWidget);
-    await _capture(tester, capture, 'stitch-cart');
     await tester.pump(const Duration(seconds: 5));
     await tester.pumpAndSettle();
+    await _capture(tester, capture, 'stitch-cart');
     await tester.tap(find.text('Захиалах'));
     await tester.pumpAndSettle();
     expect(find.text('Энэ бол загварын үзүүлэн. Захиалга илгээгээгүй.'), findsOneWidget);
@@ -126,6 +126,12 @@ void main() {
 
 Future<void> _capture(WidgetTester tester, GlobalKey key, String name) async {
   if (!const bool.fromEnvironment('BUMA_UI_CAPTURE')) return;
+  await tester.runAsync(() async {
+    for (final image in tester.widgetList<Image>(find.byType(Image))) {
+      await precacheImage(image.image, key.currentContext!);
+    }
+  });
+  await tester.pumpAndSettle();
   await tester.runAsync(() async {
     final boundary = key.currentContext!.findRenderObject()! as RenderRepaintBoundary;
     final image = await boundary.toImage(pixelRatio: 2);
