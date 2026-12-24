@@ -52,7 +52,11 @@ class Api {
     if (baseUrl.isEmpty) throw StateError('No server configured');
     final uri = Uri.parse('$baseUrl/$path');
     final headers = {'Content-Type':'application/json', if(token != null) 'Authorization':'Bearer $token'};
-    final res = await (body == null ? http.get(uri, headers: headers) : http.post(uri, headers:headers, body:jsonEncode(body))).timeout(const Duration(seconds:15));
+    final coldStart = path == 'products' || path == 'live' || path.startsWith('auth/');
+    final res = await (body == null
+        ? http.get(uri, headers: headers)
+        : http.post(uri, headers:headers, body:jsonEncode(body)))
+        .timeout(Duration(seconds: coldStart ? 90 : 15));
     if (res.statusCode == 401 && headers['Authorization'] == 'Bearer $token') token = null;
     if (res.statusCode < 200 || res.statusCode >= 300) throw ApiException(res.statusCode);
     return jsonDecode(utf8.decode(res.bodyBytes));
@@ -490,7 +494,7 @@ class _HomeState extends State<Home> {
           child: _Surface(child: Padding(
             padding: const EdgeInsets.all(12),
             child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              SizedBox(width: 65, height: 79, child: _ProductArt(path: widget.demo ? item['art'] as String? : null)),
+              SizedBox(width: 65, height: 79, child: _ProductArt(name: item['name'].toString(), path: widget.demo ? item['art'] as String? : null)),
               const SizedBox(width: 11),
               Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Text(item['name'].toString(), style: const TextStyle(fontWeight: FontWeight.w800)),
@@ -597,18 +601,18 @@ class _AccountScreenState extends State<AccountScreen> {
     finally{if(mounted)setState(()=>busy=false);}
   }
   Future<void> create(bool product) async {
-    final name=TextEditingController(),price=TextEditingController(),stock=TextEditingController();
-    try {
+    String name = '', price = '', stock = '';
       final result=await showDialog<Data>(context:context,builder:(ctx)=>AlertDialog(title:Text(product?'Бараа нэмэх':'Шууд худалдаа эхлүүлэх'),content:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
-        TextField(controller:name,decoration:const InputDecoration(labelText:'Нэр')),
-        if(product)TextField(controller:price,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'Үнэ (₮)')),
-        if(product)TextField(controller:stock,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'Үлдэгдэл')),
-      ])),actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Болих')),FilledButton(onPressed:()=>Navigator.pop(ctx,product?{'name':name.text,'price_mnt':int.tryParse(price.text),'stock':int.tryParse(stock.text)}:{'title':name.text}),child:const Text('Хадгалах'))]));
+        TextField(onChanged: (value) => name = value,decoration:const InputDecoration(labelText:'Нэр')),
+        if(product)TextField(onChanged: (value) => price = value,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'Үнэ (₮)')),
+        if(product)TextField(onChanged: (value) => stock = value,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'Үлдэгдэл')),
+      ])),actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Болих')),FilledButton(onPressed:()=>Navigator.pop(ctx,product?{'name':name,'price_mnt':int.tryParse(price),'stock':int.tryParse(stock)}:{'title':name}),child:const Text('Хадгалах'))]));
       if(result!=null&&mounted)await action(product?'seller/products':'seller/live',result);
-    }finally{name.dispose();price.dispose();stock.dispose();}
+
   }
   Future<void> pin(dynamic room) async {
     final available=products.where((p)=>p['active']==true&&(p['stock'] as int)>0).toList();
+    if(available.isEmpty){setState(()=>error='Үлдэгдэлтэй бараа алга.');return;}
     final id=await showDialog<String>(context:context,builder:(ctx)=>SimpleDialog(title:const Text('Бараа сонгох'),children:available.map((p)=>SimpleDialogOption(onPressed:()=>Navigator.pop(ctx,p['id'].toString()),child:Text(p['name'].toString()))).toList()));
     if(id!=null&&mounted)await action('seller/live/'+room['id'].toString()+'/pin/'+id,{});
   }

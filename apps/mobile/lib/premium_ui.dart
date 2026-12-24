@@ -243,18 +243,48 @@ class _LiveCard extends StatelessWidget {
 
 class _ProductArt extends StatelessWidget {
   final String? path;
-  const _ProductArt({this.path});
+  final String name;
+  const _ProductArt({this.path, this.name = ''});
   @override
   Widget build(BuildContext context) => ClipRRect(
     borderRadius: BorderRadius.circular(12),
     child: path == null
-      ? const DecoratedBox(
-          decoration: BoxDecoration(gradient: LinearGradient(colors: [Color(0xffeaeef9), Color(0xfff2efe9)])),
-          child: Center(child: Icon(Icons.shopping_bag_outlined, color: _BumaColor.accent)),
-        )
+      ? _ProductInitials(name)
       : Image.asset(path!, fit: BoxFit.cover, excludeFromSemantics: true,
-          errorBuilder: (_, _, _) => const _ProductArt()),
+          errorBuilder: (_, _, _) => _ProductInitials(name)),
   );
+}
+
+// Give products without photos a distinct identity without implying a demo
+// photograph depicts an actual seller's stock.
+class _ProductInitials extends StatelessWidget {
+  const _ProductInitials(this.name);
+  final String name;
+  static const palettes = [
+    [Color(0xffe5ecff), Color(0xffbac9f0), Color(0xff25427b)],
+    [Color(0xfffff2dc), Color(0xffefd2a7), Color(0xff754722)],
+    [Color(0xffe3f4ed), Color(0xffbadbd5), Color(0xff16575b)],
+    [Color(0xfffce9e5), Color(0xffebc5c3), Color(0xff743d47)],
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final words = name.split(RegExp(r'\s+')).where((word) => word.isNotEmpty);
+    final mark = words.take(2).map((word) => word.characters.first).join().toUpperCase();
+    final colors = palettes[name.runes.fold(0, (n, code) => n + code) % palettes.length];
+    return ExcludeSemantics(child: DecoratedBox(
+      decoration: BoxDecoration(gradient: LinearGradient(
+        begin: Alignment.topLeft, end: Alignment.bottomRight, colors: colors.take(2).toList(),
+      )),
+      child: CustomPaint(painter: const _BroadcastLines(), child: Center(
+        child: FractionallySizedBox(widthFactor: .58, heightFactor: .48,
+          child: FittedBox(child: Text(mark, style: TextStyle(
+            color: colors.last, fontWeight: FontWeight.w900, letterSpacing: -.8,
+          ))),
+        ),
+      )),
+    ));
+  }
 }
 
 class _ProductCard extends StatelessWidget {
@@ -268,7 +298,7 @@ class _ProductCard extends StatelessWidget {
     return _Surface(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Padding(
         padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
-        child: AspectRatio(aspectRatio: 1.18, child: _ProductArt(path: demo ? item['art'] as String? : null)),
+        child: AspectRatio(aspectRatio: 1.18, child: _ProductArt(name: item['name'].toString(), path: demo ? item['art'] as String? : null)),
       ),
       Padding(padding: const EdgeInsets.fromLTRB(11, 9, 11, 10),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -276,6 +306,11 @@ class _ProductCard extends StatelessWidget {
             style: const TextStyle(fontWeight: FontWeight.w800)),
           const SizedBox(height: 3),
           Text(money(item['price_mnt']), style: const TextStyle(color: _BumaColor.price, fontSize: 16, fontWeight: FontWeight.w900)),
+          if (compact)
+            Align(alignment: Alignment.centerRight, child: IconButton.filledTonal(
+              tooltip: 'Сагсанд нэмэх', onPressed: stock > 0 ? onAdd : null,
+              icon: const Icon(Icons.add_shopping_cart_rounded, size: 19),
+            )),
           if (!compact) ...[
             const SizedBox(height: 2),
             Text(stock > 0 ? 'Үлдэгдэл: $stock' : 'Дууссан', style: const TextStyle(color: _BumaColor.muted, fontSize: 12)),
