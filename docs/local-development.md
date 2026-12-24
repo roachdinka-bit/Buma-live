@@ -1,25 +1,56 @@
-# BUMA Live local development (prototype)
-This is a development prototype, not a production release. Earlier API and Flutter analysis checks passed in Actions run 50137687366; subsequent changes must pass fresh checks.
+# BUMA Live development
 
-1. Install Node.js 22, Docker Compose, Flutter with Dart 3.10 or newer and Android SDK.
-2. Copy .env.example to .env. Set a unique PostgreSQL password and DATABASE_URL (postgresql://buma:<URL-encoded password>@localhost:5432/buma). Set JWT_SECRET to a securely generated random value of at least 32 characters.
-3. Run docker compose up -d postgres from repository root. SQL initialization scripts run on a fresh database volume only. On an existing volume that already has migration 001, apply database/002_live_chat.sql once using psql with ON_ERROR_STOP=1. Do not remove an existing database volume to apply updates.
-4. From services/api run npm install, npm run build, then load the root .env into the environment and run npm start. Node 22 alternative: node --env-file=../../.env dist/main.js.
-5. GET http://localhost:4000/health checks database access. GET /products and /live return real database rows, not fabricated data.
-6. From apps/mobile run flutter create --platforms=android --project-name buma_live . to generate the platform wrapper, flutter pub get, flutter analyze, then flutter run --dart-define=BUMA_API_URL=http://10.0.2.2:4000 on Android emulator. Configure Android debug-only cleartext access for local HTTP and use HTTPS for production. Check generated files into git after verification.
-7. LiveKit token issuance requires valid LIVEKIT_URL, LIVEKIT_API_KEY and LIVEKIT_API_SECRET. No paid account has been created. Use an isolated test deployment, HTTPS/WSS in production. The Flutter room screen now requests authorized room tokens and renders subscribed video; approved room hosts explicitly enable camera and microphone. Configure Android INTERNET, CAMERA, RECORD_AUDIO and required SDK permissions per https://docs.livekit.io/transport/sdk-platforms/flutter/. Verify with two devices before release.
+This Android pilot uses NestJS, PostgreSQL 16, Flutter 3.50.4, Node 22 and LiveKit. Use synthetic accounts only. See [the staging pilot guide](staging-pilot.md) for Render, signed debug artifact verification and the two-phone checklist.
 
-Implemented source: catalog, buyer authentication, orders and cancellation, role-authorized seller studio and initial admin controls, live room token issuance, video and camera controls, polled live chat and product updates, chat moderation endpoint. QPay sandbox transport is isolated in services/api/src/qpay.ts and is not wired to order state or mobile checkout. Do not request real payments.
+## Local API
 
-Verification: Actions builds and tests the API, analyzes Flutter and attempts an Android debug APK build. Download the artifact named buma-live-android-debug only from a successful run. The APK targets the Android emulator host (10.0.2.2:4000), not a publicly deployed server. For a physical device, rebuild with an accessible HTTPS API endpoint. Do not expose the development API to the public internet.
+Copy `.env.example` to `.env`. Generate a unique URL-safe PostgreSQL password and a random JWT secret of at least 32 characters. Set `DATABASE_URL` to the local PostgreSQL connection string for Node. Compose builds its own internal connection. Start from the repository root.
 
-Remaining release gates: successful current CI and two-device streaming test, production hosting and TLS, QPay sandbox credentials and payment/cancellation reconciliation, verified seller settlement and eBarimt requirements, email verification/recovery and authentication rate limiting, privacy/legal review, order expiration, durable checkout retry state, seller inventory editing, standalone admin web UI, security hardening and release signing. Chat uses 3-second polling, not WebSocket. Do not use this prototype with real customers.
-
-## Physical Android test (debug only)
-From Windows PowerShell in the repository, start Docker Desktop and run:
-```powershell
-.\scripts\start-local.ps1
+```sh
+docker compose up -d --build postgres api
+node services/api/scripts/check-staging.mjs http://127.0.0.1:4000
 ```
-For phone testing, use ipconfig to find your computer's private Wi-Fi IPv4 address. On a trusted isolated Wi-Fi network, run the script with -LanIp followed by that address. Use only synthetic accounts and no real payments. Allow port 4000 on the private network only if necessary; do not forward the port on the router. On the new debug build, tap the settings icon, enter http://YOUR_PRIVATE_IP:4000, and connect. The settings verify /health and clear the previous session/cart when switching. The address resets after app restart. Existing debug builds before this change do not have the settings screen.
 
-For LiveKit testing, follow https://docs.livekit.io/transport/self-hosting/local/ or use an isolated LiveKit Cloud test project. Configure LIVEKIT_URL, LIVEKIT_API_KEY and LIVEKIT_API_SECRET in .env, then recreate the API container. The URL must be reachable from both phones and the API. Do not expose LiveKit development credentials to the internet. Test with separate seller and buyer accounts. Production requires HTTPS/WSS and security review.
+Wait until the API has started. Compose uses the numbered SQL scripts on a fresh database volume. If an existing development volume only has migration 001, apply 002 once with `psql` and `ON_ERROR_STOP=1`. Do not run the hosted migration runner against an untracked, previously initialized Compose schema. Never reset a volume to apply changes.
+
+For local development without the API container, start just PostgreSQL. From `services/api` run `npm ci --include=dev`, `npm run build`, then `node --env-file=../../.env dist/main.js`. Create a synthetic account through the app. On a private, disposable Compose database only, an operator can designate the initial admin in psql before using the normal admin approval flow.
+
+```sql
+UPDATE accounts SET role='admin', approved=true
+WHERE email='your-local-admin@example.test' AND role='buyer';
+```
+
+For streaming configure the three `LIVEKIT_*` variables on the API and restart it. Use a private test server reachable by both phones and the API. Self-hosted LiveKit should disable automatic room creation. Plain WS is accepted only outside production. The catalog works without LiveKit, but room creation fails closed.
+
+## Verification
+
+For the API suite use a **separate empty test database** with `DATABASE_URL`, `JWT_SECRET`, `BUMA_ADMIN_EMAIL` and `BUMA_ADMIN_PASSWORD` exported. It creates synthetic data and approves an account. Install Chrome or Chromium, OpenSSL, curl and LiveKit Server 1.14.1. See the pinned download and checksum in the Actions workflow. From `services/api` run the following.
+
+```sh
+npm ci --include=dev
+npm run build
+node scripts/migrate.mjs
+node scripts/migrate.mjs
+LIVEKIT_BIN=/path/to/livekit-server bash test/run-local.sh
+```
+
+The test binds API port 4000 and LiveKit ports 7880–7882 locally. Stop any conflicting development services first. Override `CHROME_BIN` if necessary. Never use this script on staging or production.
+
+## Android
+
+Install Flutter 3.50.4 with its bundled Dart, JDK 17 and the Android SDK. The platform project is checked in. From `apps/mobile` run the following.
+
+```sh
+flutter pub get --enforce-lockfile
+flutter analyze --no-pub
+flutter test --no-pub
+flutter build apk --debug --no-pub
+```
+
+Find the APK at `build/app/outputs/flutter-apk/app-debug.apk`. Configure the backend in the app or add `--dart-define=BUMA_API_URL=https://YOUR_VERIFIED_HOST` to the build. An emulator reaches the development host with `flutter run --dart-define=BUMA_API_URL=http://10.0.2.2:4000`.
+
+On Windows with Docker Desktop, run `.\scripts\start-local.ps1` from the root. To reach the API from a phone on trusted private Wi-Fi, supply `-LanIp` and the computer's private IPv4 address. Only debug builds accept local HTTP. Keep port 4000 private. Never forward it through a router.
+
+## Release gates
+
+The app stores the verified server address and unresolved order details on the device. Login credentials and session tokens are not persisted. Chat and product details poll every three seconds. QPay sandbox transport remains isolated from checkout. Production requires physical-device verification, payment reconciliation, order expiration, seller settlement, inventory editing, web administration, rate limiting, account recovery, security and regulatory review, release signing, backups and monitoring.
