@@ -10,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 part 'premium_ui.dart';
 
 part 'server.dart';
+part 'live_view.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -25,6 +26,11 @@ String money(Object? value) {
 }
 typedef Data = Map<String,dynamic>;
 
+class ApiException implements Exception {
+  final int status;
+  const ApiException(this.status);
+}
+
 class Api {
   String? token;
   String baseUrl=apiUrl;
@@ -33,8 +39,9 @@ class Api {
     final uri = Uri.parse('$baseUrl/$path');
     final headers = {'Content-Type':'application/json', if(token != null) 'Authorization':'Bearer $token'};
     final res = await (body == null ? http.get(uri, headers: headers) : http.post(uri, headers:headers, body:jsonEncode(body))).timeout(const Duration(seconds:15));
-    if(res.statusCode < 200 || res.statusCode >= 300) throw Exception('API status '+res.statusCode.toString());
-    return jsonDecode(res.body);
+    if (res.statusCode == 401 && headers['Authorization'] == 'Bearer $token') token = null;
+    if (res.statusCode < 200 || res.statusCode >= 300) throw ApiException(res.statusCode);
+    return jsonDecode(utf8.decode(res.bodyBytes));
   }
   Future<void> authenticate(String email,String password,bool register) async {
     final result = await request(register?'auth/register':'auth/login',body:{'email':email,'password':password});
@@ -444,193 +451,6 @@ class _LoginState extends State<Login> {
     FilledButton(onPressed:busy?null:submit,child:Text(busy?'Уншиж байна…':register?'Бүртгүүлэх':'Нэвтрэх')),
     TextButton(onPressed:busy?null:()=>setState(()=>register=!register),child:Text(register?'Нэвтрэх':'Шинэ бүртгэл')),
   ]));
-}
-
-class LiveView extends StatefulWidget {
-  final Api api;
-  final String id,title;
-  final void Function(Data) onAdd;
-  const LiveView({super.key,required this.api,required this.id,required this.title,required this.onAdd});
-  @override State<LiveView> createState()=>_LiveViewState();
-}
-class _LiveViewState extends State<LiveView>{
-  final room=lk.Room();
-  Data? details;
-  final chatController=TextEditingController();
-  List<dynamic> messages=[];
-  Timer? poll;
-  bool sending=false,refreshing=false;
-  bool loading=true,host=false,broadcasting=false;
-  String? error;
-  @override void initState(){super.initState();room.addListener(changed);connect();poll=Timer.periodic(const Duration(seconds:3),(_)=>refreshLive());}
-  void changed(){if(mounted)setState((){});}
-  Future<void> connect() async {
-    try{
-      final result=await widget.api.request('live/'+widget.id+'/token',body:{});
-      if(!mounted)return;
-      host=result['host']==true;
-      await room.connect(result['url'] as String,result['token'] as String);
-      if(!mounted){await room.disconnect();return;}
-      await refreshProduct();
-    }catch(_){if(mounted)setState(()=>error='Шууд дамжуулалтад холбогдож чадсангүй.');}
-    finally{if(mounted)setState(()=>loading=false);}
-  }
-  Future<void> refreshProduct() async {
-    try{final result=await widget.api.request('live/'+widget.id);if(mounted)setState(()=>details=Map<String,dynamic>.from(result as Map));}
-    catch(_){if(mounted)setState(()=>details=null);}
-  }
-  Future<void> refreshLive() async {
-    if(refreshing||!mounted)return;
-    refreshing=true;
-    try{
-      await refreshProduct();
-      final data=await widget.api.request('live/'+widget.id+'/chat');
-      if(mounted)setState(()=>messages=data as List);
-    }catch(_){/* Retain last successful chat snapshot. */}
-    finally{refreshing=false;}
-  }
-  Future<void> sendMessage() async {
-    final message=chatController.text.trim();
-    if(sending||message.isEmpty||message.length>500)return;
-    setState(()=>sending=true);
-    try{
-      await widget.api.request('live/'+widget.id+'/chat',body:{'message':message});
-      if(mounted){chatController.clear();await refreshLive();}
-    }catch(_){if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Зурвас илгээж чадсангүй. Дахин оролдоно уу.')));}
-    finally{if(mounted)setState(()=>sending=false);}
-  }
-  Future<void> toggleBroadcast() async {
-    try{
-      final participant=room.localParticipant;
-      if(participant==null)return;
-      final next=!broadcasting;
-      await participant.setCameraEnabled(next);
-      try{await participant.setMicrophoneEnabled(next);}catch(_){await participant.setCameraEnabled(false);rethrow;}
-      if(mounted)setState(()=>broadcasting=next);
-    }catch(_){if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Камер эсвэл микрофон ашиглах боломжгүй.')));}
-  }
-  lk.VideoTrack? get video {
-    if(host){
-      for(final publication in room.localParticipant?.videoTrackPublications ?? []){final track=publication.track;if(track is lk.VideoTrack)return track;}
-    }
-    for(final participant in room.remoteParticipants.values){
-      for(final publication in participant.videoTrackPublications){final track=publication.track;if(track is lk.VideoTrack)return track;}
-    }
-    return null;
-  }
-  @override void dispose(){poll?.cancel();chatController.dispose();room.removeListener(changed);room.dispose();super.dispose();}
-  @override
-  Widget build(BuildContext context) {
-    final track = video, item = details;
-    return Scaffold(
-      backgroundColor: _BumaColor.video,
-      appBar: AppBar(
-        backgroundColor: _BumaColor.video,
-        foregroundColor: Colors.white,
-        title: Text(widget.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-        actions: [IconButton(onPressed: refreshProduct, tooltip: 'Бараа шинэчлэх', icon: const Icon(Icons.refresh_rounded))],
-      ),
-      body: SafeArea(
-        top: false,
-        child: LayoutBuilder(builder: (context, space) => ListView(
-          padding: const EdgeInsets.fromLTRB(16, 6, 16, 16),
-          children: [
-            ClipRRect(
-              borderRadius: BorderRadius.circular(20),
-              child: ColoredBox(
-                color: _BumaColor.ink,
-                child: SizedBox(
-                  height: (space.maxHeight * .62).clamp(180.0, 580.0).toDouble(),
-                  child: Stack(fit: StackFit.expand, children: [
-                    if (track != null)
-                      lk.VideoTrackRenderer(track)
-                    else ...[
-                      const IgnorePointer(child: CustomPaint(painter: _BroadcastLines())),
-                      Center(
-                        child: Padding(
-                          padding: const EdgeInsets.all(18),
-                          child: loading
-                              ? const CircularProgressIndicator(color: _BumaColor.rose, semanticsLabel: 'Шууд дамжуулалтад холбогдож байна')
-                              : Text(error ?? 'Дамжуулалт хүлээгдэж байна', textAlign: TextAlign.center, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700)),
-                        ),
-                      ),
-                    ],
-                    if (track != null)
-                      const Positioned(top: 12, left: 12, child: _Pill(label: 'ОДОО ШУУД', live: true, onDark: true)),
-                    if (track != null && messages.isNotEmpty)
-                      Positioned(left: 12, right: 34, bottom: 12, child: _LiveChatBubble(
-                        text: '${messages.last['author']}: ${messages.last['body']}',
-                      )),
-                  ]),
-                ),
-              ),
-            ),
-            if (host && !loading && error == null) ...[
-              const SizedBox(height: 10),
-              FilledButton.icon(
-                onPressed: toggleBroadcast,
-                icon: Icon(broadcasting ? Icons.videocam_off_outlined : Icons.videocam_outlined),
-                label: Text(broadcasting ? 'Камер унтраах' : 'Камер асаах'),
-              ),
-            ],
-            if (item != null && item['product_id'] != null) ...[
-              const SizedBox(height: 12),
-              _Surface(child: Padding(
-                padding: const EdgeInsets.all(14),
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  const _Pill(label: 'ОНЦОЛСОН БАРАА'),
-                  const SizedBox(height: 8),
-                  Text(item['name'].toString(), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
-                  Text(money(item['price_mnt']), style: const TextStyle(color: _BumaColor.accent, fontWeight: FontWeight.w700)),
-                  const SizedBox(height: 8),
-                  FilledButton(onPressed: () => widget.onAdd(item), child: const Text('Сагсанд нэмэх')),
-                ]),
-              )),
-            ],
-            const SizedBox(height: 16),
-            const Text('Шууд чат', style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w800)),
-            const SizedBox(height: 6),
-            if (messages.isEmpty)
-              const Text('Зурвас хараахан алга.', style: TextStyle(color: Color(0xffbcc5dc)))
-            else
-              _Surface(child: SizedBox(
-                height: 128,
-                child: ListView.builder(
-                  reverse: true,
-                  padding: const EdgeInsets.all(10),
-                  itemCount: messages.length,
-                  itemBuilder: (context, i) {
-                    final message = messages[messages.length - 1 - i];
-                    return Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 4),
-                      child: Text.rich(TextSpan(children: [
-                        TextSpan(text: message['author'].toString() + ': ', style: const TextStyle(fontWeight: FontWeight.w800)),
-                        TextSpan(text: message['body'].toString()),
-                      ])),
-                    );
-                  },
-                ),
-              )),
-            const SizedBox(height: 10),
-            Row(children: [
-              Expanded(child: TextField(
-                controller: chatController,
-                maxLength: 500,
-                decoration: const InputDecoration(hintText: 'Зурвас бичих', counterText: ''),
-                onSubmitted: (_) => sendMessage(),
-              )),
-              const SizedBox(width: 6),
-              IconButton.filled(
-                onPressed: sending ? null : sendMessage,
-                tooltip: 'Зурвас илгээх',
-                icon: const Icon(Icons.send_rounded),
-              ),
-            ]),
-          ],
-        )),
-      ),
-    );
-  }
 }
 
 class AccountScreen extends StatefulWidget {
